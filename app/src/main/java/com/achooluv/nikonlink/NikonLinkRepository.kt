@@ -326,6 +326,9 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private var burstJob: Job? = null
 
     /** Press-and-hold shutter: keep triggering while the finger stays down. */
+    /** True only when the body is set to continuous drive. */
+    fun isBurstDrive(): Boolean = _controls.value.firstOrNull { it.key == "drive" }?.current == 2
+
     fun startBurst() {
         if (burstJob?.isActive == true) return
         burstJob = scope.launch {

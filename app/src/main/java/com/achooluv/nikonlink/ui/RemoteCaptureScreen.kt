@@ -512,6 +512,7 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                             var burst = false
                             val starter = scope.launch {
                                 delay(280)
+                                if (!repo.isBurstDrive()) return@launch
                                 burst = true
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 repo.startBurst()
