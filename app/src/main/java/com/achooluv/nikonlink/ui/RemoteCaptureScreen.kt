@@ -7,6 +7,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -633,44 +635,33 @@ private fun PickChip(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
     val s = repo.settings
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
+    ) {
         Text("工具", color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         Text("默认全部关闭，打开后才会在画面上出现图标", color = NikonLinkTheme.colors.dim, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
         QualityRow(s, repo)
         ToolRow(Icons.Rounded.Timelapse, "间隔拍摄", s.showInterval.collectAsStateWithLifecycle().value) {
             s.setShowInterval(it)
-            // A hidden interval control would keep firing, so stop it when hidden.
-            if (!it) {
-                repo.stopInterval()
-                repo.showToolNote("间隔拍摄已停止")
-            }
         }
         ToolRow(Icons.Rounded.GridOn, "网格线", s.showGrid.collectAsStateWithLifecycle().value) {
             s.setShowGrid(it)
-            // The overlay has no other switch, so hide it together.
-            s.setGridLines(it)
-            repo.showToolNote(if (it) "网格线已开启" else "网格线已关闭")
         }
         ToolRow(Icons.Rounded.CenterFocusStrong, "峰值对焦", s.showPeaking.collectAsStateWithLifecycle().value) {
             s.setShowPeaking(it)
-            s.setFocusPeaking(it)
-            repo.showToolNote(if (it) "峰值对焦已开启" else "峰值对焦已关闭")
         }
         ToolRow(Icons.Rounded.WbSunny, "白平衡", s.showWb.collectAsStateWithLifecycle().value) {
             s.setShowWb(it)
-            if (!it) repo.resetWhiteBalanceToAuto()
         }
         ToolRow(Icons.Rounded.BurstMode, "驱动模式", s.showDrive.collectAsStateWithLifecycle().value) {
             s.setShowDrive(it)
-            if (!it) repo.resetDriveToSingle()
         }
         ToolRow(Icons.Rounded.Timer, "延迟拍摄", s.showTimer.collectAsStateWithLifecycle().value) {
             s.setShowTimer(it)
-            if (!it) {
-                s.setSelfTimerSeconds(0)
-                repo.showToolNote("延迟拍摄已恢复 0 秒")
-            }
         }
         Spacer(Modifier.height(20.dp))
     }
