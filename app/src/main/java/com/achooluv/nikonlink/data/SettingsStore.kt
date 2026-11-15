@@ -24,6 +24,19 @@ class SettingsStore(context: Context) {
     private var pendingImportWrites = 0
 
     init {
+        // v2: every tool starts hidden and the preview starts at 流畅.
+        if (!prefs.getBoolean(KEY_TOOLS_V2, false)) {
+            prefs.edit()
+                .putBoolean(KEY_SHOW_GRID, false)
+                .putBoolean(KEY_SHOW_PEAK, false)
+                .putBoolean(KEY_SHOW_WB, false)
+                .putBoolean(KEY_SHOW_DRIVE, false)
+                .putBoolean(KEY_SHOW_INTERVAL, false)
+                .putBoolean(KEY_SHOW_TIMER, false)
+                .putInt(KEY_LV_QUALITY, 0)
+                .putBoolean(KEY_TOOLS_V2, true)
+                .apply()
+        }
         migrateLegacyHost()
     }
 
@@ -183,7 +196,7 @@ class SettingsStore(context: Context) {
     }
 
         /** 0 = 流畅 (VGA), 1 = 标准 (XGA), 2 = 高画质 (XGA Fine). */
-    val liveViewQuality = MutableStateFlow(prefs.getInt(KEY_LV_QUALITY, 1))
+    val liveViewQuality = MutableStateFlow(prefs.getInt(KEY_LV_QUALITY, 0))
     val focusPeaking = MutableStateFlow(prefs.getBoolean(KEY_PEAKING, false))
     val gridLines = MutableStateFlow(prefs.getBoolean(KEY_GRID, false))
 
@@ -198,12 +211,34 @@ class SettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_PEAKING, enabled).apply()
     }
 
-    val showGrid = MutableStateFlow(prefs.getBoolean(KEY_SHOW_GRID, true))
-    val showPeaking = MutableStateFlow(prefs.getBoolean(KEY_SHOW_PEAK, true))
-    val showWb = MutableStateFlow(prefs.getBoolean(KEY_SHOW_WB, true))
-    val showDrive = MutableStateFlow(prefs.getBoolean(KEY_SHOW_DRIVE, true))
-    val showInterval = MutableStateFlow(prefs.getBoolean(KEY_SHOW_INTERVAL, true))
-    val showTimer = MutableStateFlow(prefs.getBoolean(KEY_SHOW_TIMER, true))
+    val showGrid = MutableStateFlow(prefs.getBoolean(KEY_SHOW_GRID, false))
+    val showPeaking = MutableStateFlow(prefs.getBoolean(KEY_SHOW_PEAK, false))
+    val showWb = MutableStateFlow(prefs.getBoolean(KEY_SHOW_WB, false))
+    val showDrive = MutableStateFlow(prefs.getBoolean(KEY_SHOW_DRIVE, false))
+    val showInterval = MutableStateFlow(prefs.getBoolean(KEY_SHOW_INTERVAL, false))
+    val showTimer = MutableStateFlow(prefs.getBoolean(KEY_SHOW_TIMER, false))
+
+    /** One-shot reset (v3): hide every tool and start previews at 流畅. */
+    fun applyToolDefaultsOnce() {
+        if (prefs.getBoolean(KEY_TOOLS_V3, false)) return
+        showGrid.value = false
+        showPeaking.value = false
+        showWb.value = false
+        showDrive.value = false
+        showInterval.value = false
+        showTimer.value = false
+        liveViewQuality.value = 0
+        prefs.edit()
+            .putBoolean(KEY_SHOW_GRID, false)
+            .putBoolean(KEY_SHOW_PEAK, false)
+            .putBoolean(KEY_SHOW_WB, false)
+            .putBoolean(KEY_SHOW_DRIVE, false)
+            .putBoolean(KEY_SHOW_INTERVAL, false)
+            .putBoolean(KEY_SHOW_TIMER, false)
+            .putInt(KEY_LV_QUALITY, 0)
+            .putBoolean(KEY_TOOLS_V3, true)
+            .apply()
+    }
 
     fun setShowGrid(value: Boolean) { showGrid.value = value; prefs.edit().putBoolean(KEY_SHOW_GRID, value).apply() }
     fun setShowPeaking(value: Boolean) { showPeaking.value = value; prefs.edit().putBoolean(KEY_SHOW_PEAK, value).apply() }
@@ -226,6 +261,8 @@ companion object {
         private const val KEY_KEEPALIVE_SECONDS = "keepalive_seconds"
     private const val KEY_SELF_TIMER = "self_timer_seconds"
     private const val KEY_LV_QUALITY = "lv_quality"
+    private const val KEY_TOOLS_V2 = "tools_defaults_v2"
+    private const val KEY_TOOLS_V3 = "tools_defaults_v3"
     private const val KEY_SHOW_GRID = "show_grid"
     private const val KEY_SHOW_PEAK = "show_peaking"
     private const val KEY_SHOW_WB = "show_wb"

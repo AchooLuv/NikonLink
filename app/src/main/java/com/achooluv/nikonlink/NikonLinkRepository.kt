@@ -68,6 +68,11 @@ internal fun reconnectDelaySeconds(attempt: Int): Int {
 class NikonLinkRepository private constructor(private val app: Application) {
 
     val settings = SettingsStore(app)
+    init {
+        // v3 defaults: every remote tool hidden, preview at 流畅.
+        settings.applyToolDefaultsOnce()
+    }
+
     val wifi = CameraWifi(app)
     private val downloader = Downloader(app, settings)
     // Stable identity: the camera remembers the pairing by this name, so it must not
@@ -694,6 +699,13 @@ class NikonLinkRepository private constructor(private val app: Application) {
         Diagnostics.log("参数控制：" + out.joinToString(" ") {
             "${it.label}=${it.current}${if (it.writable) "(可写)" else "(只读)"}/${it.options.size}项"
         })
+    }
+
+    /** Puts a control back to its default value (used when its tool is turned off). */
+    fun resetControlToDefault(key: String, raw: Int) {
+        val control = _controls.value.firstOrNull { it.key == key } ?: return
+        if (!control.writable) return
+        setControl(control, raw)
     }
 
     /** Writes one parameter and refreshes the overlay values. */

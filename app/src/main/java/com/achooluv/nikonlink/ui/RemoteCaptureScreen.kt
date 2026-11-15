@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.BurstMode
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Timer
@@ -276,49 +277,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     color = Color.White,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                )
-            }
-            Text(
-                listOf("流畅", "标准", "高画质")[lvQuality.coerceIn(0, 2)],
-                color = Color(0xCCFFFFFF),
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 54.dp, top = 12.dp)
-                    .clickable {
-                        val next = (lvQuality + 1) % 3
-                        repo.settings.setLiveViewQuality(next)
-                        repo.applyLiveViewQuality()
-                        android.widget.Toast.makeText(
-                            context,
-                            "取景画质：" + listOf("流畅", "标准", "高画质")[next],
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                    },
-            )
-
-            if (gridLines) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 1.dp.toPx()
-                    val color = Color(0x66FFFFFF)
-                    for (i in 1..2) {
-                        val x = size.width * i / 3f
-                        val y = size.height * i / 3f
-                        drawLine(color, androidx.compose.ui.geometry.Offset(x, 0f),
-                            androidx.compose.ui.geometry.Offset(x, size.height), stroke)
-                        drawLine(color, androidx.compose.ui.geometry.Offset(0f, y),
-                            androidx.compose.ui.geometry.Offset(size.width, y), stroke)
-                    }
-                }
-            }
-            val peakBitmap = peakingFrame
-            if (peakBitmap != null) {
-                Image(
-                    bitmap = peakBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.8f,
-                    modifier = Modifier.fillMaxSize(),
                 )
             }
 
@@ -652,37 +610,86 @@ private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
     val s = repo.settings
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("遥拍页工具", color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        Text("关闭后对应图标不显示", color = NikonLinkTheme.colors.dim, fontSize = 11.sp)
+        Text("默认全部关闭，打开后才会在画面上出现图标", color = NikonLinkTheme.colors.dim, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
-        ToolRow("间隔拍摄", s.showInterval.collectAsStateWithLifecycle().value) { s.setShowInterval(it) }
-        ToolRow("网格线", s.showGrid.collectAsStateWithLifecycle().value) { s.setShowGrid(it) }
-        ToolRow("峰值对焦", s.showPeaking.collectAsStateWithLifecycle().value) { s.setShowPeaking(it) }
-        ToolRow("白平衡", s.showWb.collectAsStateWithLifecycle().value) { s.setShowWb(it) }
-        ToolRow("驱动模式", s.showDrive.collectAsStateWithLifecycle().value) { s.setShowDrive(it) }
-        ToolRow("延迟拍摄", s.showTimer.collectAsStateWithLifecycle().value) { s.setShowTimer(it) }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "完成",
-            color = NikonYellow,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { onDismiss() }
-                .padding(vertical = 10.dp),
-            textAlign = TextAlign.Center,
-        )
+        QualityRow(s, repo)
+        ToolRow(Icons.Rounded.Timelapse, "间隔拍摄", s.showInterval.collectAsStateWithLifecycle().value) {
+            s.setShowInterval(it)
+            if (!it) repo.stopInterval()
+        }
+        ToolRow(Icons.Rounded.GridOn, "网格线", s.showGrid.collectAsStateWithLifecycle().value) {
+            s.setShowGrid(it)
+            if (!it) s.setGridLines(false)
+        }
+        ToolRow(Icons.Rounded.CenterFocusStrong, "峰值对焦", s.showPeaking.collectAsStateWithLifecycle().value) {
+            s.setShowPeaking(it)
+            if (!it) s.setFocusPeaking(false)
+        }
+        ToolRow(Icons.Rounded.WbSunny, "白平衡", s.showWb.collectAsStateWithLifecycle().value) {
+            s.setShowWb(it)
+            if (!it) repo.resetControlToDefault("wb", 2)
+        }
+        ToolRow(Icons.Rounded.BurstMode, "驱动模式", s.showDrive.collectAsStateWithLifecycle().value) {
+            s.setShowDrive(it)
+            if (!it) repo.resetControlToDefault("drive", 1)
+        }
+        ToolRow(Icons.Rounded.Timer, "延迟拍摄", s.showTimer.collectAsStateWithLifecycle().value) {
+            s.setShowTimer(it)
+            if (!it) s.setSelfTimerSeconds(0)
+        }
         Spacer(Modifier.height(20.dp))
     }
 }
 
+
 @Composable
-private fun ToolRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun QualityRow(s: com.achooluv.nikonlink.data.SettingsStore, repo: NikonLinkRepository) {
+    val quality by s.liveViewQuality.collectAsStateWithLifecycle()
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(
+            Icons.Rounded.HighQuality,
+            contentDescription = null,
+            tint = PaperDim,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text("取景画质", color = Paper, fontSize = 14.sp)
+        Spacer(Modifier.weight(1f))
+        listOf("流畅", "标准", "高画质").forEachIndexed { index, label ->
+            Text(
+                label,
+                color = if (quality == index) Color(0xFF161200) else PaperDim,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (quality == index) NikonYellow else Ink)
+                    .clickable {
+                        s.setLiveViewQuality(index)
+                        repo.applyLiveViewQuality()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = PaperDim, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
         Text(label, color = Paper, fontSize = 14.sp, modifier = Modifier.weight(1f))
         androidx.compose.material3.Switch(
             checked = checked,
