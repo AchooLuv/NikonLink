@@ -634,7 +634,7 @@ private fun PickChip(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
     val s = repo.settings
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("遥拍页工具", color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text("工具", color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         Text("默认全部关闭，打开后才会在画面上出现图标", color = NikonLinkTheme.colors.dim, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
         QualityRow(s, repo)

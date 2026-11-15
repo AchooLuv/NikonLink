@@ -709,7 +709,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
     fun resetWhiteBalanceToAuto() {
         scope.launch(Dispatchers.IO) {
             val r = runCatching { client.writeProp(0x5005, byteArrayOf(2, 0)) }
-            Diagnostics.log("重置白平衡=自动 -> " + (r.exceptionOrNull()?.let { humanError(it) } ?: "OK"))
+            val readBack = runCatching { client.readProp(0x5005) }.getOrNull()
+                ?.let { b -> if (b.size >= 2) ((b[0].toInt() and 0xFF) or ((b[1].toInt() and 0xFF) shl 8)) else -1 } ?: -1
+            Diagnostics.log(
+                "重置白平衡=自动 -> " + (r.exceptionOrNull()?.let { humanError(it) } ?: "OK") + "，回读=$readBack",
+            )
             runCatching { refreshRemoteInfo(quiet = true) }
         }
     }
@@ -717,7 +721,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
     fun resetDriveToSingle() {
         scope.launch(Dispatchers.IO) {
             val r = runCatching { client.writeProp(0x5013, byteArrayOf(1, 0)) }
-            Diagnostics.log("重置驱动模式=单张 -> " + (r.exceptionOrNull()?.let { humanError(it) } ?: "OK"))
+            val readBack = runCatching { client.readProp(0x5013) }.getOrNull()
+                ?.let { b -> if (b.size >= 2) ((b[0].toInt() and 0xFF) or ((b[1].toInt() and 0xFF) shl 8)) else -1 } ?: -1
+            Diagnostics.log(
+                "重置驱动模式=单张 -> " + (r.exceptionOrNull()?.let { humanError(it) } ?: "OK") + "，回读=$readBack",
+            )
             runCatching { refreshRemoteInfo(quiet = true) }
         }
     }
