@@ -506,14 +506,14 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     .size(92.dp)
                     .clip(CircleShape)
                     .border(3.dp, if (busy) PaperDim else NikonYellow, CircleShape)
-                    .pointerInput(busy, burstEnabled) {
+                    .pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown().also { it.consume() }
                             var burst = false
                             val starter = scope.launch {
-                                if (!burstEnabled) return@launch
                                 delay(280)
                                 burst = true
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 repo.startBurst()
                             }
                             try {
