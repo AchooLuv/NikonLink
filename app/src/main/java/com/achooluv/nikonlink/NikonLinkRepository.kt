@@ -705,6 +705,23 @@ class NikonLinkRepository private constructor(private val app: Application) {
         })
     }
 
+    /** Hard resets used when a tool is switched off, independent of cached controls. */
+    fun resetWhiteBalanceToAuto() {
+        scope.launch(Dispatchers.IO) {
+            val r = runCatching { client.writeProp(0x5005, byteArrayOf(2, 0)) }
+            Diagnostics.log("重置白平衡=自动 -> " + (r.exceptionOrNull()?.let { humanError(it) } ?: "OK"))
+            runCatching { refreshRemoteInfo(quiet = true) }
+        }
+    }
+
+    fun resetDriveToSingle() {
+        scope.launch(Dispatchers.IO) {
+            val r = runCatching { client.writeProp(0x5013, byteArrayOf(1, 0)) }
+            Diagnostics.log("重置驱动模式=单张 -> " + (r.exceptionOrNull()?.let { humanError(it) } ?: "OK"))
+            runCatching { refreshRemoteInfo(quiet = true) }
+        }
+    }
+
     /** Puts a control back to its default value (used when its tool is turned off). */
     fun resetControlToDefault(key: String, raw: Int) {
         val control = _controls.value.firstOrNull { it.key == key } ?: return

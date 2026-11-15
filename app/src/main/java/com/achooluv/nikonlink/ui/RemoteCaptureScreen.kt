@@ -652,11 +652,11 @@ private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
         }
         ToolRow(Icons.Rounded.WbSunny, "白平衡", s.showWb.collectAsStateWithLifecycle().value) {
             s.setShowWb(it)
-            if (!it) repo.resetControlToDefault("wb", 2)
+            if (!it) repo.resetWhiteBalanceToAuto()
         }
         ToolRow(Icons.Rounded.BurstMode, "驱动模式", s.showDrive.collectAsStateWithLifecycle().value) {
             s.setShowDrive(it)
-            if (!it) repo.resetControlToDefault("drive", 1)
+            if (!it) repo.resetDriveToSingle()
         }
         ToolRow(Icons.Rounded.Timer, "延迟拍摄", s.showTimer.collectAsStateWithLifecycle().value) {
             s.setShowTimer(it)
