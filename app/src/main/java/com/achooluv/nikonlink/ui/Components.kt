@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -81,16 +82,20 @@ fun Badge(text: String, filled: Boolean = false) {
     val colors = NikonLinkTheme.colors
     Box(
         Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(5.dp))
             .background(if (filled) colors.accent else Color(0xCC101012))
-            .padding(horizontal = 4.dp, vertical = 0.dp),
+            .widthIn(min = 30.dp)
+            .height(15.dp)
+            .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             color = if (filled) Color(0xFF161200) else colors.accent,
-            fontSize = 7.sp,
+            fontSize = 7.5.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.3.sp,
+            letterSpacing = 0.2.sp,
+            maxLines = 1,
         )
     }
 }
