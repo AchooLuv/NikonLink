@@ -83,14 +83,14 @@ fun Badge(text: String, filled: Boolean = false) {
         Modifier
             .clip(RoundedCornerShape(6.dp))
             .background(if (filled) colors.accent else Color(0xCC101012))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = 4.dp, vertical = 0.dp),
     ) {
         Text(
             text = text,
             color = if (filled) Color(0xFF161200) else colors.accent,
-            fontSize = 9.sp,
+            fontSize = 7.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.6.sp,
+            letterSpacing = 0.3.sp,
         )
     }
 }
