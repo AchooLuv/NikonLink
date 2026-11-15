@@ -706,46 +706,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     /** Shows a one-line confirmation under the shutter. */
-    fun showToolNote(text: String) {
-        _captureNote.value = text
-    }
-
     /** Hard resets used when a tool is switched off, independent of cached controls. */
-    fun resetWhiteBalanceToAuto() {
-        scope.launch(Dispatchers.IO) {
-            val r = runCatching { client.writeProp(0x5005, byteArrayOf(2, 0)) }
-            val readBack = runCatching { client.readProp(0x5005) }.getOrNull()
-                ?.let { b -> if (b.size >= 2) ((b[0].toInt() and 0xFF) or ((b[1].toInt() and 0xFF) shl 8)) else -1 } ?: -1
-            Diagnostics.log(
-                "重置白平衡=自动 -> " + (r.exceptionOrNull()?.let { humanError(it) } ?: "OK") + "，回读=$readBack",
-            )
-            _captureNote.value =
-                if (readBack == 2) "白平衡已恢复自动" else "白平衡重置未生效（回读=$readBack）"
-            runCatching { refreshRemoteInfo(quiet = true) }
-        }
-    }
-
-    fun resetDriveToSingle() {
-        scope.launch(Dispatchers.IO) {
-            val r = runCatching { client.writeProp(0x5013, byteArrayOf(1, 0)) }
-            val readBack = runCatching { client.readProp(0x5013) }.getOrNull()
-                ?.let { b -> if (b.size >= 2) ((b[0].toInt() and 0xFF) or ((b[1].toInt() and 0xFF) shl 8)) else -1 } ?: -1
-            Diagnostics.log(
-                "重置驱动模式=单张 -> " + (r.exceptionOrNull()?.let { humanError(it) } ?: "OK") + "，回读=$readBack",
-            )
-            _captureNote.value =
-                if (readBack == 1) "驱动模式已恢复单张" else "驱动模式重置未生效（回读=$readBack）"
-            runCatching { refreshRemoteInfo(quiet = true) }
-        }
-    }
-
     /** Puts a control back to its default value (used when its tool is turned off). */
-    fun resetControlToDefault(key: String, raw: Int) {
-        val control = _controls.value.firstOrNull { it.key == key } ?: return
-        if (!control.writable) return
-        setControl(control, raw)
-    }
-
     /** Writes one parameter and refreshes the overlay values. */
     fun setControl(control: CameraControl, raw: Int) {
         scope.launch {
@@ -1723,16 +1685,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }.getOrNull()
 
     /** Resolves and opens an already-imported video; false when it is not on the phone. */
-    fun openVideo(file: CameraFile): Boolean {
-        val uri = findVideoUri(file.name) ?: return false
-        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "video/*")
-            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        return runCatching { app.startActivity(intent); true }.getOrDefault(false)
-    }
-
     /** Re-runs only the files that failed last time. */
     fun retryFailed() {
         val failed = _failedFiles.value

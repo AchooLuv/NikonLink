@@ -150,8 +150,15 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
         }
     }
     val peakingFrame by produceState<ImageBitmap?>(initialValue = null, previewBytes, peaking) {
-        value = if (!peaking) null else previewBytes?.let { bytes ->
-            withContext(Dispatchers.Default) { runCatching { renderPeaking(bytes)?.asImageBitmap() }.getOrNull() }
+        // Edge detection is the heaviest per-frame work; cap it at ~8 fps.
+        val now = System.currentTimeMillis()
+        if (!peaking) {
+            value = null
+        } else if (now - lastPeakingAt >= 120) {
+            lastPeakingAt = now
+            value = previewBytes?.let { bytes ->
+                withContext(Dispatchers.Default) { runCatching { renderPeaking(bytes)?.asImageBitmap() }.getOrNull() }
+            }
         }
     }
     val liveFrame by produceState<ImageBitmap?>(initialValue = null, previewBytes) {
@@ -881,6 +888,8 @@ private fun renderPeaking(bytes: ByteArray): android.graphics.Bitmap? {
     overlay.setPixels(out, 0, w, 0, 0, w, h)
     return overlay
 }
+
+private var lastPeakingAt = 0L
 
 /** Decodes a JPEG down to roughly [maxDim] px, so a 24 MP shot is never fully inflated. */
 private fun decodeSampled(bytes: ByteArray, maxDim: Int): android.graphics.Bitmap? {
