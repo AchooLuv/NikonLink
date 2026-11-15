@@ -433,13 +433,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
             _remote.value = RemoteState.Starting
             _liveView.value = LiveViewState.Starting
             try {
-                runCatching { client.clearEvents() }
-                runCatching { client.deleteAllSdram() }
-                val prohibit = runCatching { client.liveViewProhibit() }.getOrNull()
-                Diagnostics.log("LiveViewProhibit=0x${prohibit?.toString(16) ?: "?"}")
-
-                // Z bodies only accept remote writes once application mode is on;
-                // 0x9435 is the documented switch (mode 1 = host control).
+                // Startup must stay short: every transaction costs seconds on a weak
+                // link, so only the essential takeover steps are sequential here.
                 val appMode = runCatching { client.changeApplicationMode(1) }
                 Diagnostics.log("0x9435(1) ApplicationMode -> ${appMode.exceptionOrNull()?.let { humanError(it) } ?: "OK"}")
                 val mode = runCatching { client.changeCameraMode(1) }
@@ -451,24 +446,24 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 val lv = runCatching { client.startLiveViewOnly() }
                 Diagnostics.log("0x9201 StartLiveView -> ${lv.exceptionOrNull()?.let { humanError(it) } ?: "OK"}")
 
-                // DeviceReady polling: the body answers DeviceBusy while the live
-                // view pipeline spins up (gphoto calls this nikon_wait_busy).
+                // A few DeviceReady probes only; the frame loop tolerates slower starts.
                 var ready = false
-                repeat(20) {
-                    if (client.deviceReadyNow()) { ready = true; return@repeat }
-                    delay(100)
+                repeat(6) {
+                    if (!ready && runCatching { client.deviceReadyNow() }.getOrDefault(false)) {
+                        ready = true
+                    }
+                    if (!ready) delay(150)
                 }
                 Diagnostics.log("0x90C8 ready=$ready")
-                delay(300)
-                val status = runCatching { client.readPropByte(0xD1A2) }.getOrDefault(-1)
-                val cameraStatus = runCatching { client.readPropByte(Ptp.PROP_CAMERA_LIVE_VIEW_STATUS) }.getOrDefault(-1)
-                val imageStatus = runCatching { client.readPropByte(Ptp.PROP_LIVE_VIEW_IMAGE_STATUS) }.getOrDefault(-1)
-                Diagnostics.log("LiveViewStatus 0xD1A2=$status / 0xD1B8=$cameraStatus / 0xD1BB=$imageStatus")
-                refreshRemoteInfo()
-                refreshControls()
+
+                // Hand control back to the page now; parameters catch up in the background.
                 _remote.value = RemoteState.Ready
                 startLiveViewPolling()
                 startParamRefresh()
+                scope.launch {
+                    runCatching { refreshControls() }
+                    runCatching { refreshRemoteInfo() }
+                }
             } catch (e: Exception) {
                 _remote.value = RemoteState.Failed
                 _liveView.value = LiveViewState.Failed
@@ -770,6 +765,10 @@ class NikonLinkRepository private constructor(private val app: Application) {
     /** AF-ON: run autofocus without touching the shutter. */
     fun afOn() {
         if (afBusy) return
+        if (_remote.value != RemoteState.Ready) {
+            _captureNote.value = "取景还在启动，稍后再对焦"
+            return
+        }
         scope.launch {
             afBusy = true
             liveViewPaused = true
@@ -791,6 +790,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
     /** Tap-to-focus: move the live-view AF point, then drive AF. */
     fun focusAt(normalizedX: Float, normalizedY: Float) {
         if (afBusy) return
+        if (_remote.value != RemoteState.Ready) return
         scope.launch {
             afBusy = true
             val x = (normalizedX.coerceIn(0f, 1f) * 1023).toInt()
