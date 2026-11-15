@@ -1660,11 +1660,15 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 val chunk = settings.chunkSize.value
                 val partial = _profile.value?.supportsPartialObject ?: true
                 while (true) {
-                    val next = synchronized(pendingLock) {
-                        pendingFiles.removeFirstOrNull().also { _queueCount.value = pendingFiles.size }
-                    } ?: break
+                    val batch = synchronized(pendingLock) {
+                        val list = pendingFiles.toList()
+                        pendingFiles.clear()
+                        _queueCount.value = 0
+                        list
+                    }
+                    if (batch.isEmpty()) break
                     val result = runCatching {
-                        downloader.download(client, listOf(next), chunk, force = false, partial) { p ->
+                        downloader.download(client, batch, chunk, force = false, partial) { p ->
                             _progress.value = p
                         }
                     }.getOrNull()
@@ -1674,7 +1678,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                         }
                         result.lastUri?.let { _lastUri.value = it }
                     } else {
-                        _failedFiles.value = _failedFiles.value + next
+                        _failedFiles.value = _failedFiles.value + batch
                     }
                     _importsVersion.value++
                     refreshIdentityStorage()
@@ -1683,6 +1687,40 @@ class NikonLinkRepository private constructor(private val app: Application) {
             }
         }
     }
+
+    /** Opens an imported photo or video from MediaStore; false when it is not there. */
+    fun openMedia(file: CameraFile): Boolean {
+        val uri = if (file.kind == com.achooluv.nikonlink.camera.FileKind.MOVIE) {
+            findVideoUri(file.name)
+        } else {
+            findImageUri(file.name)
+        } ?: return false
+        val mime = if (file.kind == com.achooluv.nikonlink.camera.FileKind.MOVIE) "video/*" else "image/*"
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { app.startActivity(intent); true }.getOrDefault(false)
+    }
+
+    private fun findImageUri(name: String): android.net.Uri? = runCatching {
+        val projection = arrayOf(android.provider.MediaStore.Images.Media._ID)
+        val selection = "${android.provider.MediaStore.Images.Media.DISPLAY_NAME}=?"
+        app.contentResolver.query(
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            arrayOf(name),
+            null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) null
+            else android.content.ContentUris.withAppendedId(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                cursor.getLong(0),
+            )
+        }
+    }.getOrNull()
 
     /** Resolves and opens an already-imported video; false when it is not on the phone. */
     fun openVideo(file: CameraFile): Boolean {

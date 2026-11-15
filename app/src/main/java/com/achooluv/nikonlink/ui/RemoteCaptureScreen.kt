@@ -124,6 +124,7 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
     var editingDelay by remember { mutableStateOf(false) }
     var editingInterval by remember { mutableStateOf(false) }
     var showTools by remember { mutableStateOf(false) }
+    var focusMark by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
 
     BackHandler { onClose() }
     LaunchedEffect(Unit) { repo.beginRemote() }
@@ -134,6 +135,12 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
         }
     }
 
+    LaunchedEffect(focusMark) {
+        if (focusMark != null) {
+            kotlinx.coroutines.delay(1500)
+            focusMark = null
+        }
+    }
     val busy = capture == NikonLinkRepository.CaptureState.Busy
     val wbControl = controls.find { it.key == "wb" }
     val driveControl = controls.find { it.key == "drive" }
@@ -210,6 +217,7 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         if (size.width > 0 && size.height > 0 && liveFrame != null) {
+                            focusMark = offset
                             repo.focusAt(offset.x / size.width, offset.y / size.height)
                         }
                     }
@@ -273,6 +281,19 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                         drawLine(color, androidx.compose.ui.geometry.Offset(0f, y),
                             androidx.compose.ui.geometry.Offset(size.width, y), stroke)
                     }
+                }
+            }
+            val mark = focusMark
+            if (mark != null) {
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    val half = 26.dp.toPx()
+                    val stroke = 2.dp.toPx()
+                    drawRect(
+                        color = NikonYellow,
+                        topLeft = androidx.compose.ui.geometry.Offset(mark.x - half, mark.y - half),
+                        size = androidx.compose.ui.geometry.Size(half * 2, half * 2),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
+                    )
                 }
             }
             val peakOverlay = peakingFrame
@@ -390,14 +411,24 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                 cells.forEach { (key, label, fallback) ->
                     val control = controls.find { it.key == key }
                     val writable = control?.writable == true
+                    // Exposure compensation has no effect on exposure in M on Nikon bodies.
+                    val evBlocked = key == "ev" && info?.mode == "M"
                     OsdCell(
                         label = label,
                         value = control?.let { controlLabel(it) } ?: (fallback ?: "—"),
-                        enabled = writable,
+                        enabled = writable && !evBlocked,
                         onClick = if (writable) {
                             {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                editing = control
+                                if (evBlocked) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "M 挡下曝光补偿只影响测光，不改变曝光",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    editing = control
+                                }
                             }
                         } else null,
                         modifier = Modifier.weight(1f),
