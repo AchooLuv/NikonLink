@@ -613,7 +613,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
             else -> "WB $raw"
         }
         "drive" -> when (raw) {
-            1 -> "单张"; 2 -> "连拍"; 3 -> "定时"; 4 -> "安静"; else -> "模式 $raw"
+            1 -> "单张"; 2 -> "连拍"; 3 -> "定时"; 4 -> "安静"; else -> "自定义"
         }
         else -> raw.toString()
     }
@@ -681,6 +681,10 @@ class NikonLinkRepository private constructor(private val app: Application) {
             // Only keep the modes a Z body actually exposes.
             if (key == "mode") {
                 options.removeAll { it.raw !in setOf(1, 2, 3, 4, 5) }
+            }
+            if (key == "drive") {
+                // Vendor-only codes (0x8000+) are not meaningful as choices.
+                options.removeAll { it.raw !in setOf(1, 2, 3, 4) }
             }
             // The descriptor's "current" field is an index for some Nikon props;
             // read the real value through GetDevicePropValue instead.

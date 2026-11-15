@@ -179,9 +179,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     fontSize = 12.sp,
                 )
             }
-            IconButton(onClick = { showTools = true }) {
-                Icon(Icons.Rounded.Tune, contentDescription = "遥拍页设置", tint = PaperDim)
-            }
             Box(
                 Modifier
                     .clip(RoundedCornerShape(10.dp))
@@ -195,6 +192,9 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
                 Text("机型支持", color = NikonLinkTheme.colors.dim, fontSize = 12.sp)
+            }
+            IconButton(onClick = { showTools = true }) {
+                Icon(Icons.Rounded.Tune, contentDescription = "遥拍页设置", tint = PaperDim)
             }
         }
 
@@ -257,6 +257,31 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                         fontSize = 11.sp,
                     )
                 }
+            }
+
+            if (gridLines) {
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    val stroke = 1.dp.toPx()
+                    val color = Color(0x66FFFFFF)
+                    for (i in 1..2) {
+                        val x = size.width * i / 3f
+                        val y = size.height * i / 3f
+                        drawLine(color, androidx.compose.ui.geometry.Offset(x, 0f),
+                            androidx.compose.ui.geometry.Offset(x, size.height), stroke)
+                        drawLine(color, androidx.compose.ui.geometry.Offset(0f, y),
+                            androidx.compose.ui.geometry.Offset(size.width, y), stroke)
+                    }
+                }
+            }
+            val peakOverlay = peakingFrame
+            if (peakOverlay != null) {
+                Image(
+                    bitmap = peakOverlay,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.8f,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             val modeControl = controls.find { it.key == "mode" }
@@ -619,11 +644,11 @@ private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
         }
         ToolRow(Icons.Rounded.GridOn, "网格线", s.showGrid.collectAsStateWithLifecycle().value) {
             s.setShowGrid(it)
-            if (!it) s.setGridLines(false)
+            s.setGridLines(it)
         }
         ToolRow(Icons.Rounded.CenterFocusStrong, "峰值对焦", s.showPeaking.collectAsStateWithLifecycle().value) {
             s.setShowPeaking(it)
-            if (!it) s.setFocusPeaking(false)
+            s.setFocusPeaking(it)
         }
         ToolRow(Icons.Rounded.WbSunny, "白平衡", s.showWb.collectAsStateWithLifecycle().value) {
             s.setShowWb(it)
@@ -727,7 +752,7 @@ private fun SelfTimerPill(
         } else {
             Text(
                 "${seconds}s",
-                color = Color.White,
+                color = if (active) NikonYellow else Color.White,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
             )
@@ -851,7 +876,7 @@ private fun RulerPicker(
     val centered = position.roundToInt().coerceIn(0, options.lastIndex)
     val density = androidx.compose.ui.platform.LocalDensity.current
     // Few options need wider spacing so every label stays readable.
-    val stepDp = if (options.size <= 6) 56.dp else 22.dp
+    val stepDp = if (options.size <= 8) 56.dp else 22.dp
     val stepPx = with(density) { stepDp.toPx() }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
