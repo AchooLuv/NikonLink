@@ -329,6 +329,20 @@ class NikonLinkRepository private constructor(private val app: Application) {
     /** True only when the body is set to continuous drive. */
     fun isBurstDrive(): Boolean = _controls.value.firstOrNull { it.key == "drive" }?.current == 2
 
+    /** Reads drive mode from the body so a stale cached control cannot mis-gate burst. */
+    suspend fun driveIsContinuousNow(): Boolean = withContext(Dispatchers.IO) {
+        // Prefer the cached control (already verified working); reading the body is a fallback.
+        _controls.value.firstOrNull { it.key == "drive" }?.let { return@withContext it.current == 2 }
+        val raw = runCatching { client.readProp(0x5013) }.getOrNull()
+        if (raw != null && raw.size >= 2) {
+            val value = (raw[0].toInt() and 0xFF) or ((raw[1].toInt() and 0xFF) shl 8)
+            Diagnostics.log("驱动读取 0x5013=$value")
+            value == 2
+        } else {
+            isBurstDrive()
+        }
+    }
+
     fun startBurst() {
         if (burstJob?.isActive == true) return
         burstJob = scope.launch {
@@ -528,8 +542,9 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     fun endRemote() {
-        // Leaving the page must not keep firing an interval sequence.
+        // Leaving the page must not keep firing an interval sequence or burst.
         stopInterval()
+        stopBurst()
         // Only undo what beginRemote actually started; on a plain capture page the
         // camera was never taken over, so touching live view here would disturb it.
         if (_remote.value == RemoteState.Idle) return
@@ -1645,7 +1660,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private var queueWorker: Job? = null
 
     private val _queueCount = MutableStateFlow(0)
-    val queueCount: StateFlow<Int> = _queueCount
 
     /**
      * Adds [files] to the background transfer queue. The worker keeps running while

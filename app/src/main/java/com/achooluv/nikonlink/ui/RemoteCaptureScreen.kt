@@ -149,7 +149,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
     }
     val busy = capture == NikonLinkRepository.CaptureState.Busy
     val wbControl = controls.find { it.key == "wb" }
-    val burstEnabled = controls.find { it.key == "drive" }?.current == 2
     val driveControl = controls.find { it.key == "drive" }
     val frame by produceState<ImageBitmap?>(initialValue = null, shot) {
         value = shot?.let { bytes ->
@@ -426,7 +425,8 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     val control = controls.find { it.key == key }
                     val writable = control?.writable == true
                     // Exposure compensation has no effect on exposure in M on Nikon bodies.
-                    val evBlocked = key == "ev" && info?.mode == "M"
+                    val evBlocked = key == "ev" &&
+                        (controls.find { it.key == "mode" }?.current == 1 || info?.mode == "M")
                     OsdCell(
                         label = label,
                         value = control?.let { controlLabel(it) } ?: (fallback ?: "—"),
@@ -512,7 +512,7 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                             var burst = false
                             val starter = scope.launch {
                                 delay(280)
-                                if (!repo.isBurstDrive()) return@launch
+                                if (!repo.driveIsContinuousNow()) return@launch
                                 burst = true
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 repo.startBurst()
