@@ -467,21 +467,26 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
             Modifier.fillMaxWidth().padding(bottom = 26.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                "AF",
-                color = if (busy) PaperDim else Paper,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(64.dp)
                     .clip(CircleShape)
-                    .border(1.dp, if (busy) PaperDim else Color(0x66FFFFFF), CircleShape)
+                    .background(InkRaised)
+                    .border(1.5.dp, if (busy) PaperDim else Color(0x99FFFFFF), CircleShape)
                     .clickable(enabled = !busy) {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         repo.afOn()
-                    }
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-            )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "AF",
+                    color = if (busy) PaperDim else Paper,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             Box(
                 Modifier
                     .size(92.dp)

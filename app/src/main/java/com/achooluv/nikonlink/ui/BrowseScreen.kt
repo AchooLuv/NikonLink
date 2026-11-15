@@ -404,41 +404,41 @@ private fun ThumbCell(
             }
         }
 
-        if (onPlay != null) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 6.dp, bottom = 34.dp)
-                    .size(24.dp)
-                    .background(Color(0xCC000000), CircleShape)
-                    .border(1.dp, Color(0x66FFFFFF), CircleShape)
-                    .clickable { onPlay() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (file.kind == FileKind.MOVIE) Icons.Rounded.PlayArrow else Icons.Rounded.Visibility,
-                    contentDescription = if (file.kind == FileKind.MOVIE) "播放视频" else "查看图片",
-                    tint = NikonYellow,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-
-        Column(
+        Row(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .background(Color(0xB3000000))
-                .padding(horizontal = 7.dp, vertical = 4.dp),
+                .padding(start = 7.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                file.name,
-                color = Paper,
-                fontSize = 9.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(formatBytes(file.size), color = PaperDim, fontSize = 9.sp)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    file.name,
+                    color = Paper,
+                    fontSize = 9.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(formatBytes(file.size), color = PaperDim, fontSize = 9.sp)
+            }
+            if (onPlay != null) {
+                Box(
+                    Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x33FFFFFF))
+                        .clickable { onPlay() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (file.kind == FileKind.MOVIE) Icons.Rounded.PlayArrow else Icons.Rounded.Visibility,
+                        contentDescription = if (file.kind == FileKind.MOVIE) "播放视频" else "查看图片",
+                        tint = NikonYellow,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
         }
     }
 }
