@@ -27,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -320,6 +321,50 @@ class NikonLinkRepository private constructor(private val app: Application) {
     fun stopInterval() {
         intervalJob?.cancel()
         intervalJob = null
+    }
+
+    private var burstJob: Job? = null
+
+    /** Press-and-hold shutter: keep triggering while the finger stays down. */
+    fun startBurst() {
+        if (burstJob?.isActive == true) return
+        burstJob = scope.launch {
+            var fired = 0
+            var misses = 0
+            val deadline = System.currentTimeMillis() + 15_000
+            _captureState.value = CaptureState.Busy
+            _captureNote.value = "连拍中…"
+            try {
+                while (isActive) {
+                    if (System.currentTimeMillis() > deadline) break
+                    if (_state.value !is ConnState.Connected) break
+                    val result = runCatching {
+                        client.capture(release = Ptp.NIKON_CAPTURE_NO_AF, destination = Ptp.NIKON_RELEASE_TO_CARD)
+                    }
+                    if (result.isSuccess) {
+                        fired++
+                        misses = 0
+                        _captureNote.value = "连拍中…（$fired 张）"
+                    } else {
+                        misses++
+                        if (misses >= 8) break
+                        delay(150)
+                        continue
+                    }
+                    delay(70)
+                }
+            } finally {
+                liveViewPaused = false
+                _captureState.value = if (fired > 0) CaptureState.Done else CaptureState.Failed
+                _captureNote.value = if (fired > 0) "连拍结束（$fired 张）" else "连拍未能触发"
+                Diagnostics.log("连拍结束，共 $fired 张")
+            }
+        }
+    }
+
+    fun stopBurst() {
+        burstJob?.cancel()
+        burstJob = null
     }
 
     fun resetCaptureState() {
