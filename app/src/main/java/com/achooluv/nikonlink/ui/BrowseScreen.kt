@@ -409,7 +409,7 @@ private fun ThumbCell(
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .background(Color(0xB3000000))
-                .padding(start = 7.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+                .padding(start = 7.dp, end = 6.dp, top = 5.dp, bottom = 3.dp),
         ) {
             Text(
                 file.name,
