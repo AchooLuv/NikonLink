@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -82,11 +83,9 @@ fun Badge(text: String, filled: Boolean = false) {
     val colors = NikonLinkTheme.colors
     Box(
         Modifier
+            .size(width = 30.dp, height = 15.dp)
             .clip(RoundedCornerShape(5.dp))
-            .background(if (filled) colors.accent else Color(0xCC101012))
-            .widthIn(min = 30.dp)
-            .height(15.dp)
-            .padding(horizontal = 4.dp),
+            .background(if (filled) colors.accent else Color(0xCC101012)),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -94,8 +93,11 @@ fun Badge(text: String, filled: Boolean = false) {
             color = if (filled) Color(0xFF161200) else colors.accent,
             fontSize = 7.5.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.2.sp,
+            textAlign = TextAlign.Center,
             maxLines = 1,
+            style = androidx.compose.ui.text.TextStyle(
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
         )
     }
 }

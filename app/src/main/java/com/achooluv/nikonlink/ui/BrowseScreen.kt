@@ -409,18 +409,19 @@ private fun ThumbCell(
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .background(Color(0xB3000000))
-                .padding(start = 7.dp, end = 6.dp, top = 3.dp, bottom = 4.dp),
+                .padding(start = 7.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
         ) {
             Text(
                 file.name,
                 color = Paper,
                 fontSize = 9.sp,
-                lineHeight = 12.sp,
+                lineHeight = 9.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(formatBytes(file.size), color = PaperDim, fontSize = 8.5.sp, lineHeight = 11.sp)
+                Text(formatBytes(file.size), color = PaperDim, fontSize = 8.5.sp, lineHeight = 8.5.sp)
                 Spacer(Modifier.weight(1f))
                 if (onPlay != null) {
                     Box(
