@@ -640,15 +640,22 @@ private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
         QualityRow(s, repo)
         ToolRow(Icons.Rounded.Timelapse, "间隔拍摄", s.showInterval.collectAsStateWithLifecycle().value) {
             s.setShowInterval(it)
-            if (!it) repo.stopInterval()
+            // A hidden interval control would keep firing, so stop it when hidden.
+            if (!it) {
+                repo.stopInterval()
+                repo.showToolNote("间隔拍摄已停止")
+            }
         }
         ToolRow(Icons.Rounded.GridOn, "网格线", s.showGrid.collectAsStateWithLifecycle().value) {
             s.setShowGrid(it)
+            // The overlay has no other switch, so hide it together.
             s.setGridLines(it)
+            repo.showToolNote(if (it) "网格线已开启" else "网格线已关闭")
         }
         ToolRow(Icons.Rounded.CenterFocusStrong, "峰值对焦", s.showPeaking.collectAsStateWithLifecycle().value) {
             s.setShowPeaking(it)
             s.setFocusPeaking(it)
+            repo.showToolNote(if (it) "峰值对焦已开启" else "峰值对焦已关闭")
         }
         ToolRow(Icons.Rounded.WbSunny, "白平衡", s.showWb.collectAsStateWithLifecycle().value) {
             s.setShowWb(it)
@@ -660,7 +667,10 @@ private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
         }
         ToolRow(Icons.Rounded.Timer, "延迟拍摄", s.showTimer.collectAsStateWithLifecycle().value) {
             s.setShowTimer(it)
-            if (!it) s.setSelfTimerSeconds(0)
+            if (!it) {
+                s.setSelfTimerSeconds(0)
+                repo.showToolNote("延迟拍摄已恢复 0 秒")
+            }
         }
         Spacer(Modifier.height(20.dp))
     }

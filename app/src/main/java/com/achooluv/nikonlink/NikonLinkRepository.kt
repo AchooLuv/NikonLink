@@ -705,6 +705,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
         })
     }
 
+    /** Shows a one-line confirmation under the shutter. */
+    fun showToolNote(text: String) {
+        _captureNote.value = text
+    }
+
     /** Hard resets used when a tool is switched off, independent of cached controls. */
     fun resetWhiteBalanceToAuto() {
         scope.launch(Dispatchers.IO) {
@@ -714,6 +719,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
             Diagnostics.log(
                 "重置白平衡=自动 -> " + (r.exceptionOrNull()?.let { humanError(it) } ?: "OK") + "，回读=$readBack",
             )
+            _captureNote.value =
+                if (readBack == 2) "白平衡已恢复自动" else "白平衡重置未生效（回读=$readBack）"
             runCatching { refreshRemoteInfo(quiet = true) }
         }
     }
@@ -726,6 +733,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
             Diagnostics.log(
                 "重置驱动模式=单张 -> " + (r.exceptionOrNull()?.let { humanError(it) } ?: "OK") + "，回读=$readBack",
             )
+            _captureNote.value =
+                if (readBack == 1) "驱动模式已恢复单张" else "驱动模式重置未生效（回读=$readBack）"
             runCatching { refreshRemoteInfo(quiet = true) }
         }
     }
