@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.BurstMode
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Timelapse
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
@@ -106,6 +107,12 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
     val peaking by repo.settings.focusPeaking.collectAsStateWithLifecycle()
     val lvQuality by repo.settings.liveViewQuality.collectAsStateWithLifecycle()
     val intervalState by repo.interval.collectAsStateWithLifecycle()
+    val showGrid by repo.settings.showGrid.collectAsStateWithLifecycle()
+    val showPeaking by repo.settings.showPeaking.collectAsStateWithLifecycle()
+    val showWb by repo.settings.showWb.collectAsStateWithLifecycle()
+    val showDrive by repo.settings.showDrive.collectAsStateWithLifecycle()
+    val showInterval by repo.settings.showInterval.collectAsStateWithLifecycle()
+    val showTimer by repo.settings.showTimer.collectAsStateWithLifecycle()
     val controls by repo.controls.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -113,6 +120,7 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
     var editing by remember { mutableStateOf<NikonLinkRepository.CameraControl?>(null) }
     var editingDelay by remember { mutableStateOf(false) }
     var editingInterval by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
 
     BackHandler { onClose() }
     LaunchedEffect(Unit) { repo.beginRemote() }
@@ -124,6 +132,8 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
     }
 
     val busy = capture == NikonLinkRepository.CaptureState.Busy
+    val wbControl = controls.find { it.key == "wb" }
+    val driveControl = controls.find { it.key == "drive" }
     val frame by produceState<ImageBitmap?>(initialValue = null, shot) {
         value = shot?.let { bytes ->
             withContext(Dispatchers.Default) { runCatching { decodeSampled(bytes, 1400)?.asImageBitmap() }.getOrNull() }
@@ -167,6 +177,9 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     color = NikonLinkTheme.colors.dim,
                     fontSize = 12.sp,
                 )
+            }
+            IconButton(onClick = { showTools = true }) {
+                Icon(Icons.Rounded.Tune, contentDescription = "遥拍页设置", tint = PaperDim)
             }
             Box(
                 Modifier
@@ -316,39 +329,56 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
             ) {
                 val wbControl = controls.find { it.key == "wb" }
                 val driveControl = controls.find { it.key == "drive" }
-                ToolIcon(
-                    icon = Icons.Rounded.Timelapse,
-                    description = "间隔拍摄",
-                    enabled = true,
-                    onClick = {
-                        if (intervalState.running) repo.stopInterval() else editingInterval = true
-                    },
-                )
-                ToolIcon(
-                    icon = Icons.Rounded.GridOn,
-                    description = "网格线",
-                    enabled = true,
-                    onClick = { repo.settings.setGridLines(!gridLines) },
-                )
-                ToolIcon(
-                    icon = Icons.Rounded.CenterFocusStrong,
-                    description = "峰值对焦",
-                    enabled = true,
-                    onClick = { repo.settings.setFocusPeaking(!peaking) },
-                )
-                ToolIcon(
-                    icon = Icons.Rounded.WbSunny,
-                    description = "白平衡",
-                    enabled = wbControl?.writable == true,
-                    onClick = { editing = wbControl },
-                )
-                ToolIcon(
-                    icon = Icons.Rounded.BurstMode,
-                    description = "驱动模式",
-                    enabled = driveControl?.writable == true,
-                    onClick = { editing = driveControl },
-                )
-                SelfTimerPill(seconds = selfTimer, onClick = { editingDelay = true })
+                if (showInterval) {
+                    ToolIcon(
+                        icon = Icons.Rounded.Timelapse,
+                        description = "间隔拍摄",
+                        enabled = true,
+                        active = intervalState.running,
+                        onClick = {
+                            if (intervalState.running) repo.stopInterval() else editingInterval = true
+                        },
+                    )
+                }
+                if (showGrid) {
+                    ToolIcon(
+                        icon = Icons.Rounded.GridOn,
+                        description = "网格线",
+                        enabled = true,
+                        active = gridLines,
+                        onClick = { repo.settings.setGridLines(!gridLines) },
+                    )
+                }
+                if (showPeaking) {
+                    ToolIcon(
+                        icon = Icons.Rounded.CenterFocusStrong,
+                        description = "峰值对焦",
+                        enabled = true,
+                        active = peaking,
+                        onClick = { repo.settings.setFocusPeaking(!peaking) },
+                    )
+                }
+                if (showWb) {
+                    ToolIcon(
+                        icon = Icons.Rounded.WbSunny,
+                        description = "白平衡",
+                        enabled = true,
+                        active = (wbControl?.current ?: 2) != 2,
+                        onClick = { if (wbControl?.writable == true) editing = wbControl },
+                    )
+                }
+                if (showDrive) {
+                    ToolIcon(
+                        icon = Icons.Rounded.BurstMode,
+                        description = "驱动模式",
+                        enabled = true,
+                        active = (driveControl?.current ?: 1) != 1,
+                        onClick = { if (driveControl?.writable == true) editing = driveControl },
+                    )
+                }
+                if (showTimer) {
+                    SelfTimerPill(seconds = selfTimer, onClick = { editingDelay = true }, active = selfTimer != 0)
+                }
             }
 
             // Camera-style OSD: main row + secondary row under one gradient.
@@ -484,6 +514,15 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
             )
         }
     }
+    if (showTools) {
+        ModalBottomSheet(
+            onDismissRequest = { showTools = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = InkRaised,
+        ) {
+            RemoteToolsSheet(repo = repo, onDismiss = { showTools = false })
+        }
+    }
     if (editingInterval) {
         ModalBottomSheet(
             onDismissRequest = { editingInterval = false },
@@ -528,6 +567,7 @@ private fun ToolIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     enabled: Boolean,
+    active: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
@@ -539,7 +579,11 @@ private fun ToolIcon(
         Icon(
             icon,
             contentDescription = description,
-            tint = Color.White.copy(alpha = if (enabled) 1f else 0.35f),
+            tint = when {
+                !enabled -> Color.White.copy(alpha = 0.35f)
+                active -> NikonYellow
+                else -> Color.White
+            },
             modifier = Modifier.size(20.dp),
         )
     }
@@ -602,9 +646,63 @@ private fun PickChip(label: String, selected: Boolean, onClick: () -> Unit) {
     )
 }
 
+
+@Composable
+private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
+    val s = repo.settings
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("遥拍页工具", color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text("关闭后对应图标不显示", color = NikonLinkTheme.colors.dim, fontSize = 11.sp)
+        Spacer(Modifier.height(8.dp))
+        ToolRow("间隔拍摄", s.showInterval.collectAsStateWithLifecycle().value) { s.setShowInterval(it) }
+        ToolRow("网格线", s.showGrid.collectAsStateWithLifecycle().value) { s.setShowGrid(it) }
+        ToolRow("峰值对焦", s.showPeaking.collectAsStateWithLifecycle().value) { s.setShowPeaking(it) }
+        ToolRow("白平衡", s.showWb.collectAsStateWithLifecycle().value) { s.setShowWb(it) }
+        ToolRow("驱动模式", s.showDrive.collectAsStateWithLifecycle().value) { s.setShowDrive(it) }
+        ToolRow("延迟拍摄", s.showTimer.collectAsStateWithLifecycle().value) { s.setShowTimer(it) }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "完成",
+            color = NikonYellow,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { onDismiss() }
+                .padding(vertical = 10.dp),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun ToolRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = Paper, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF161200),
+                checkedTrackColor = NikonYellow,
+            ),
+        )
+    }
+}
+
 /** Self-timer entry: timer icon when off, the chosen seconds otherwise. */
 @Composable
-private fun SelfTimerPill(seconds: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun SelfTimerPill(
+    seconds: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+) {
     Box(
         modifier
             .clip(RoundedCornerShape(10.dp))

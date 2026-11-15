@@ -198,6 +198,20 @@ class SettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_PEAKING, enabled).apply()
     }
 
+    val showGrid = MutableStateFlow(prefs.getBoolean(KEY_SHOW_GRID, true))
+    val showPeaking = MutableStateFlow(prefs.getBoolean(KEY_SHOW_PEAK, true))
+    val showWb = MutableStateFlow(prefs.getBoolean(KEY_SHOW_WB, true))
+    val showDrive = MutableStateFlow(prefs.getBoolean(KEY_SHOW_DRIVE, true))
+    val showInterval = MutableStateFlow(prefs.getBoolean(KEY_SHOW_INTERVAL, true))
+    val showTimer = MutableStateFlow(prefs.getBoolean(KEY_SHOW_TIMER, true))
+
+    fun setShowGrid(value: Boolean) { showGrid.value = value; prefs.edit().putBoolean(KEY_SHOW_GRID, value).apply() }
+    fun setShowPeaking(value: Boolean) { showPeaking.value = value; prefs.edit().putBoolean(KEY_SHOW_PEAK, value).apply() }
+    fun setShowWb(value: Boolean) { showWb.value = value; prefs.edit().putBoolean(KEY_SHOW_WB, value).apply() }
+    fun setShowDrive(value: Boolean) { showDrive.value = value; prefs.edit().putBoolean(KEY_SHOW_DRIVE, value).apply() }
+    fun setShowInterval(value: Boolean) { showInterval.value = value; prefs.edit().putBoolean(KEY_SHOW_INTERVAL, value).apply() }
+    fun setShowTimer(value: Boolean) { showTimer.value = value; prefs.edit().putBoolean(KEY_SHOW_TIMER, value).apply() }
+
     fun setGridLines(enabled: Boolean) {
         gridLines.value = enabled
         prefs.edit().putBoolean(KEY_GRID, enabled).apply()
@@ -212,6 +226,12 @@ companion object {
         private const val KEY_KEEPALIVE_SECONDS = "keepalive_seconds"
     private const val KEY_SELF_TIMER = "self_timer_seconds"
     private const val KEY_LV_QUALITY = "lv_quality"
+    private const val KEY_SHOW_GRID = "show_grid"
+    private const val KEY_SHOW_PEAK = "show_peaking"
+    private const val KEY_SHOW_WB = "show_wb"
+    private const val KEY_SHOW_DRIVE = "show_drive"
+    private const val KEY_SHOW_INTERVAL = "show_interval"
+    private const val KEY_SHOW_TIMER = "show_timer"
     private const val KEY_PEAKING = "focus_peaking"
     private const val KEY_GRID = "grid_lines"
         private const val KEY_SSID = "last_ssid"

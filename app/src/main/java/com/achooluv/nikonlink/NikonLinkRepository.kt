@@ -432,6 +432,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
         scope.launch {
             _remote.value = RemoteState.Starting
             _liveView.value = LiveViewState.Starting
+            val t0 = System.currentTimeMillis()
+            fun since() = "${System.currentTimeMillis() - t0}ms"
             try {
                 // Startup must stay short: every transaction costs seconds on a weak
                 // link, so only the essential takeover steps are sequential here.
@@ -440,11 +442,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 val mode = runCatching { client.changeCameraMode(1) }
                 Diagnostics.log("0x90C2(1) ChangeCameraMode -> ${mode.exceptionOrNull()?.let { humanError(it) } ?: "OK"}")
                 val selector = runCatching { client.writeProp(Ptp.PROP_LIVE_VIEW_SELECTOR, byteArrayOf(0)) }
-                Diagnostics.log("0xD1A6=0 LiveViewSelector -> ${selector.exceptionOrNull()?.let { humanError(it) } ?: "OK"}")
+                Diagnostics.log("0xD1A6=0 LiveViewSelector -> ${selector.exceptionOrNull()?.let { humanError(it) } ?: "OK"} @" + since())
                 applyLiveViewQualityBlocking()
 
                 val lv = runCatching { client.startLiveViewOnly() }
-                Diagnostics.log("0x9201 StartLiveView -> ${lv.exceptionOrNull()?.let { humanError(it) } ?: "OK"}")
+                Diagnostics.log("0x9201 StartLiveView -> ${lv.exceptionOrNull()?.let { humanError(it) } ?: "OK"} @" + since())
 
                 // A few DeviceReady probes only; the frame loop tolerates slower starts.
                 var ready = false
@@ -454,7 +456,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     }
                     if (!ready) delay(150)
                 }
-                Diagnostics.log("0x90C8 ready=$ready")
+                Diagnostics.log("0x90C8 ready=$ready @" + since() + ")")
 
                 // Hand control back to the page now; parameters catch up in the background.
                 _remote.value = RemoteState.Ready
@@ -862,14 +864,17 @@ class NikonLinkRepository private constructor(private val app: Application) {
             var lastError: String? = null
             var windowStart = System.currentTimeMillis()
             var windowFrames = 0
+            var slowStreak = 0
             while (true) {
                 if (liveViewPaused) {
                     delay(60)
                     continue
                 }
+                val frameStarted = System.currentTimeMillis()
                 val attempt = runCatching {
                     if (legacy) client.liveViewImage() else client.liveViewImageEx()
                 }
+                val frameElapsed = System.currentTimeMillis() - frameStarted
                 if (!legacy && attempt.isFailure) {
                     val msg = attempt.exceptionOrNull()?.let { humanError(it) } ?: "?"
                     if (msg.contains("0x2005") || msg.contains("不支持")) {
@@ -881,6 +886,20 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 if (jpeg != null) {
                     frames++
                     failures = 0
+                    // A slow link plus Fine-quality frames (>100 KB) blocks every other
+                    // command behind the transfer, so drop quality by one step.
+                    if (frameElapsed > 2200) slowStreak++ else slowStreak = 0
+                    if (slowStreak >= 2) {
+                        slowStreak = 0
+                        val q = settings.liveViewQuality.value
+                        if (q > 0) {
+                            settings.setLiveViewQuality(q - 1)
+                            applyLiveViewQualityBlocking()
+                            _captureNote.value =
+                                "链路较慢，取景画质已降到 " + listOf("流畅", "标准", "高画质")[q - 1]
+                            Diagnostics.log("自动降画质 -> ${q - 1}（单帧 ${frameElapsed}ms）")
+                        }
+                    }
                     _preview.value = jpeg
                     if (frames == 1) {
                         _liveView.value = LiveViewState.Running
