@@ -668,6 +668,8 @@ private fun TransferStatusArea(repo: NikonLinkRepository) {
     } else if (progress.message != null && (progress.doneCount > 0 || failed.isNotEmpty())) {
         TransferResultBar(
             message = progress.message ?: "",
+            done = progress.doneCount,
+            total = progress.doneCount + progress.failedCount,
             failed = failed.size,
             galleryUri = lastUri,
             onRetry = { repo.retryFailed() },
@@ -722,6 +724,8 @@ private fun DownloadBanner(
 @Composable
 private fun TransferResultBar(
     message: String,
+    done: Int,
+    total: Int,
     failed: Int,
     galleryUri: String?,
     onRetry: () -> Unit,
@@ -731,36 +735,48 @@ private fun TransferResultBar(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
             .background(InkCard, RoundedCornerShape(16.dp))
-            .padding(14.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Text(message, color = Paper, fontSize = 12.sp, lineHeight = 17.sp)
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (galleryUri != null) {
-                TextButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(galleryUri),
-                                ),
-                            )
-                        }
-                    },
-                ) {
-                    Text("打开相册", color = NikonYellow, fontSize = 12.sp)
-                }
-            }
-            if (failed > 0) {
-                TextButton(onClick = onRetry) {
-                    Text("重试失败项 ($failed)", color = Mint, fontSize = 12.sp)
-                }
-            }
-            Spacer(Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "下载完成",
+                color = Paper, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            if (total > 0) Text("$done/$total", color = PaperDim, fontSize = 11.sp)
             TextButton(onClick = onDismiss) { Text("关闭", color = PaperDim, fontSize = 12.sp) }
+        }
+        Text(
+            message,
+            color = if (failed > 0) Ember else Mint,
+            fontSize = 12.sp,
+        )
+        if (galleryUri != null || failed > 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (galleryUri != null) {
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(galleryUri),
+                                    ),
+                                )
+                            }
+                        },
+                    ) {
+                        Text("打开相册", color = NikonYellow, fontSize = 12.sp)
+                    }
+                }
+                if (failed > 0) {
+                    TextButton(onClick = onRetry) {
+                        Text("重试失败项 ($failed)", color = Mint, fontSize = 12.sp)
+                    }
+                }
+            }
         }
     }
 }
