@@ -189,6 +189,7 @@ fun BrowseScreen(repo: NikonLinkRepository) {
     }
 
     LaunchedEffect(filter, connected) {
+        selection = emptySet()
         if (connected && filter == LibraryFilter.MARKED) repo.refreshTransferQueue()
     }
 
