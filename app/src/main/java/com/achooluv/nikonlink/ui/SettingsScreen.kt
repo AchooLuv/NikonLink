@@ -644,6 +644,20 @@ private fun StoragePanel(
         Spacer(Modifier.height(4.dp))
         Text("Pictures/NikonLink · Movies/NikonLink", color = PaperDim, fontSize = 11.sp)
         HorizontalDivider(color = NikonLinkTheme.colors.line, modifier = Modifier.padding(vertical = 16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("同步删除已下载文件", color = Paper, fontSize = 13.sp)
+                Text("删除相机文件时一并清理手机上的副本", color = PaperDim, fontSize = 11.sp)
+            }
+            Switch(
+                checked = deleteLocalCopies,
+                onCheckedChange = onDeleteLocalCopies,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color(0xFF161200),
+                    checkedTrackColor = NikonYellow,
+                ),
+            )
+        }
         HorizontalDivider(color = NikonLinkTheme.colors.line, modifier = Modifier.padding(vertical = 16.dp))
         ActionRow("清除下载记录", "只忘记哪些文件已下载，不删除相册里的文件", onClearRecords)
         Spacer(Modifier.height(14.dp))
