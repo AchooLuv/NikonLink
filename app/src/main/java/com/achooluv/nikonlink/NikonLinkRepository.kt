@@ -1813,7 +1813,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     /** Deletes the selected files from the card; phone copies only when asked. */
-    fun deleteFromCamera(files: List<CameraFile>, deleteLocalCopies: Boolean) {
+    fun deleteFromCamera(files: List<CameraFile>) {
         if (files.isEmpty()) return
         if (queueWorker?.isActive == true || _progress.value.active) {
             _delete.value = DeleteState(message = "有传输正在进行，等结束再删除")
@@ -1833,7 +1833,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     )
                     if (ok) {
                         done++
-                        if (deleteLocalCopies) deleteLocalCopy(file.name)
                     } else {
                         failed++
                     }
@@ -1871,22 +1870,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
         }
     }
 
-    private fun deleteLocalCopy(name: String) {
-        runCatching {
-            app.contentResolver.delete(
-                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                "${android.provider.MediaStore.Images.Media.DISPLAY_NAME}=?",
-                arrayOf(name),
-            )
-        }
-        runCatching {
-            app.contentResolver.delete(
-                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                "${android.provider.MediaStore.Video.Media.DISPLAY_NAME}=?",
-                arrayOf(name),
-            )
-        }
-    }
 
     /** Clears the "last batch" summary bar. */
     fun clearTransferResult() {

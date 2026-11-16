@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -143,7 +144,6 @@ fun BrowseScreen(repo: NikonLinkRepository) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
     var selection by remember { mutableStateOf(setOf<Int>()) }
     var pendingDelete by remember { mutableStateOf<List<CameraFile>?>(null) }
-    var syncLocalDelete by remember { mutableStateOf(false) }
     val thumbs = remember { ThumbStore() }
 
     val connected = state is ConnState.Connected
@@ -182,11 +182,7 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                         filter == LibraryFilter.MARKED ->
                             if (queueSupported) "相机上标记了 ${queue.size} 个 · 按相机 i 键可标记" else "这台相机不支持标记队列"
                         filter == LibraryFilter.NEW -> "${visible.size} 个未下载 · 可全选后一键下载"
-                        else -> buildString {
-                            append("${files.size}")
-                            if (libraryTotal > files.size) append("/$libraryTotal")
-                            append(" 个文件 · 预览使用相机 JPEG 缩略图")
-                        }
+                        else -> "预览使用相机 JPEG 缩略图"
                     },
                     color = NikonLinkTheme.colors.dim,
                     fontSize = 12.sp,
@@ -248,10 +244,6 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                 )
             }
         }
-
-        // Progress panels live above the grid, never over the content.
-        TransferStatusArea(repo)
-        DeleteStatusArea(deleteState) { repo.clearDeleteState() }
 
         Box(Modifier.weight(1f)) {
             if (!connected) {
@@ -330,6 +322,17 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                 }
             }
 
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .zIndex(2f)
+                    .padding(top = 6.dp),
+            ) {
+                TransferStatusArea(repo)
+                DeleteStatusArea(deleteState) { repo.clearDeleteState() }
+            }
+
             if (selection.isNotEmpty()) {
                 SelectionBar(
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -344,7 +347,6 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                     },
                     onDelete = {
                         val chosen = visible.filter { it.handle in selection }
-                        syncLocalDelete = repo.settings.deleteLocalCopies.value
                         pendingDelete = chosen
                     },
                 )
@@ -369,32 +371,15 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                                 color = PaperDim, fontSize = 12.sp,
                             )
                             Spacer(Modifier.height(14.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { syncLocalDelete = !syncLocalDelete },
-                            ) {
-                                Checkbox(
-                                    checked = syncLocalDelete,
-                                    onCheckedChange = { syncLocalDelete = it },
-                                    colors = CheckboxDefaults.colors(
-                                        checkedColor = NikonYellow,
-                                        uncheckedColor = PaperDim,
-                                        checkmarkColor = Color(0xFF161200),
-                                    ),
-                                )
-                                Text("同时删除手机上的副本", color = Paper, fontSize = 12.sp)
-                            }
                             Text(
-                                "默认只删相机里的文件，手机已下载的保留",
+                                "只删除相机存储卡上的文件，手机上的副本不受影响",
                                 color = NikonLinkTheme.colors.dim, fontSize = 11.sp,
                             )
                         }
                     },
                     confirmButton = {
                         TextButton(onClick = {
-                            repo.deleteFromCamera(files, syncLocalDelete)
+                            repo.deleteFromCamera(files)
                             selection = emptySet()
                             pendingDelete = null
                         }) {
