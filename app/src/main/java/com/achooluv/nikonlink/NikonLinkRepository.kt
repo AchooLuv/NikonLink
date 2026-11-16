@@ -1880,9 +1880,9 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 _delete.value = DeleteState(
                     active = false, done = done, total = files.size, failed = failed,
                     message = when {
-                        stillThere > 0 -> "相机仍保留 $stillThere 个文件，删除未生效"
-                        failed == 0 -> "已从相机删除 $done 个"
-                        else -> "删除完成：成功 $done，失败 $failed"
+                        stillThere > 0 -> "删除队列未完成，$stillThere 个仍在相机上"
+                        failed > 0 -> "删除队列已完成，$failed 个失败"
+                        else -> "删除队列已完成"
                     },
                 )
             }

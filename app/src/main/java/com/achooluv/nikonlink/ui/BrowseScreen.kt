@@ -748,33 +748,32 @@ private fun TransferResultBar(
             if (total > 0) Text("$done/$total", color = PaperDim, fontSize = 11.sp)
             TextButton(onClick = onDismiss) { Text("关闭", color = PaperDim, fontSize = 12.sp) }
         }
-        Text(
-            message,
-            color = if (failed > 0) Ember else Mint,
-            fontSize = 12.sp,
-        )
-        if (galleryUri != null || failed > 0) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (galleryUri != null) {
-                    TextButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    android.content.Intent(
-                                        android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse(galleryUri),
-                                    ),
-                                )
-                            }
-                        },
-                    ) {
-                        Text("打开相册", color = NikonYellow, fontSize = 12.sp)
-                    }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                message,
+                color = if (failed > 0) Ember else Mint,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (galleryUri != null) {
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(galleryUri),
+                                ),
+                            )
+                        }
+                    },
+                ) {
+                    Text("打开相册", color = NikonYellow, fontSize = 12.sp)
                 }
-                if (failed > 0) {
-                    TextButton(onClick = onRetry) {
-                        Text("重试失败项 ($failed)", color = Mint, fontSize = 12.sp)
-                    }
+            }
+            if (failed > 0) {
+                TextButton(onClick = onRetry) {
+                    Text("重试失败项 ($failed)", color = Mint, fontSize = 12.sp)
                 }
             }
         }
