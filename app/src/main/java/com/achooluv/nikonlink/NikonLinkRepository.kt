@@ -66,7 +66,7 @@ internal fun reconnectDelaySeconds(attempt: Int): Int {
  * Lives for the whole process so the PTP/IP session survives configuration
  * changes and activity restarts.
  */
-private const val PAGE_SIZE = 120
+private const val PAGE_SIZE = 48
 
 class NikonLinkRepository private constructor(private val app: Application) {
 
@@ -1528,6 +1528,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
         val slice = allHandles.subList(start, minOf(start + PAGE_SIZE, allHandles.size))
         val loaded = ArrayList<CameraFile>(slice.size)
         for (handle in slice) {
+            if (_progress.value.active || _delete.value.active) break
             val info = runCatching { client.objectInfo(handle) }.getOrNull() ?: continue
             if (info.isFolder) continue
             val file = CameraFile.from(info, handle)
@@ -1794,6 +1795,23 @@ class NikonLinkRepository private constructor(private val app: Application) {
         if (failed.isNotEmpty()) download(failed)
     }
 
+    private fun deleteLocalCopy(name: String) {
+        runCatching {
+            app.contentResolver.delete(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                "${android.provider.MediaStore.Images.Media.DISPLAY_NAME}=?",
+                arrayOf(name),
+            )
+        }
+        runCatching {
+            app.contentResolver.delete(
+                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                "${android.provider.MediaStore.Video.Media.DISPLAY_NAME}=?",
+                arrayOf(name),
+            )
+        }
+    }
+
     // ------------------------------------------------------ camera deletion
 
     data class DeleteState(
@@ -1813,7 +1831,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     /** Deletes the selected files from the card; phone copies only when asked. */
-    fun deleteFromCamera(files: List<CameraFile>) {
+    fun deleteFromCamera(files: List<CameraFile>, deleteLocalCopies: Boolean) {
         if (files.isEmpty()) return
         if (queueWorker?.isActive == true || _progress.value.active) {
             _delete.value = DeleteState(message = "有传输正在进行，等结束再删除")
@@ -1833,6 +1851,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     )
                     if (ok) {
                         done++
+                        if (deleteLocalCopies && isImported(file)) deleteLocalCopy(file.name)
                     } else {
                         failed++
                     }

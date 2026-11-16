@@ -205,6 +205,8 @@ fun SettingsScreen(repo: NikonLinkRepository) {
                 onClearPairingNote = { repo.clearPairingNote() },
                 onClearRecords = { confirmClear = true },
                 onResetAll = { confirmReset = true },
+                deleteLocalCopies = settings.deleteLocalCopies.collectAsStateWithLifecycle().value,
+                onDeleteLocalCopies = { settings.setDeleteLocalCopies(it) },
                 onCopyDiagnostics = {
                     clipboard.setText(AnnotatedString(Diagnostics.dump(context)))
                     toast(context, "诊断信息已复制")
@@ -371,6 +373,8 @@ private fun SettingsDetail(
     onClearPairingNote: () -> Unit,
     onClearRecords: () -> Unit,
     onResetAll: () -> Unit,
+    deleteLocalCopies: Boolean,
+    onDeleteLocalCopies: (Boolean) -> Unit,
     onCopyDiagnostics: () -> Unit,
     onClearLogs: () -> Unit,
 ) {
@@ -415,6 +419,8 @@ private fun SettingsDetail(
                     onClearPairingNote = onClearPairingNote,
                 )
                 SettingsPage.STORAGE -> StoragePanel(
+                    deleteLocalCopies = deleteLocalCopies,
+                    onDeleteLocalCopies = onDeleteLocalCopies,
                     onClearRecords = onClearRecords,
                     onResetAll = onResetAll,
                 )
@@ -628,6 +634,8 @@ private fun PairingSection(
 
 @Composable
 private fun StoragePanel(
+    deleteLocalCopies: Boolean,
+    onDeleteLocalCopies: (Boolean) -> Unit,
     onClearRecords: () -> Unit,
     onResetAll: () -> Unit,
 ) {
