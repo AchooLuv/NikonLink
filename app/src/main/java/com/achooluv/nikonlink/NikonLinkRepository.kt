@@ -1449,6 +1449,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
     // ---------------------------------------------------------------- library
 
     private var fillJob: Job? = null
+    private val _libraryTotal = MutableStateFlow(0)
+    val libraryTotal: StateFlow<Int> = _libraryTotal
 
     fun refreshLibrary() {
         scope.launch {
@@ -1478,6 +1480,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 val first = readSlice(0)
                 loadedPages = 1
                 _files.value = first
+                _libraryTotal.value = allHandles.size
                 _hasMore.value = allHandles.size > PAGE_SIZE
                 Diagnostics.log("库刷新：相机文件 ${allHandles.size} 个，首批 ${first.size} 个")
                 if (!extrasLoaded && first.isNotEmpty()) {
@@ -1490,7 +1493,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
             } finally {
                 _libraryBusy.value = false
             }
-            if (_hasMore.value) startBackgroundFill()
+            // Pages load on demand: filling hundreds of objectInfo calls blocks the
+            // single PTP channel and makes downloads/deletes feel frozen.
         }
     }
 

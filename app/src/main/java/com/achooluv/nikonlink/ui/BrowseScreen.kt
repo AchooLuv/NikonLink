@@ -137,6 +137,7 @@ fun BrowseScreen(repo: NikonLinkRepository) {
     val queueBusy by repo.queueBusy.collectAsStateWithLifecycle()
     val queueSupported by repo.queueSupported.collectAsStateWithLifecycle()
     val deleteState by repo.deleteState.collectAsStateWithLifecycle()
+    val libraryTotal by repo.libraryTotal.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
 
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -181,7 +182,11 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                         filter == LibraryFilter.MARKED ->
                             if (queueSupported) "相机上标记了 ${queue.size} 个 · 按相机 i 键可标记" else "这台相机不支持标记队列"
                         filter == LibraryFilter.NEW -> "${visible.size} 个未下载 · 可全选后一键下载"
-                        else -> "${files.size} 个文件 · 预览使用相机 JPEG 缩略图"
+                        else -> buildString {
+                            append("${files.size}")
+                            if (libraryTotal > files.size) append("/$libraryTotal")
+                            append(" 个文件 · 预览使用相机 JPEG 缩略图")
+                        }
                     },
                     color = NikonLinkTheme.colors.dim,
                     fontSize = 12.sp,
@@ -244,9 +249,15 @@ fun BrowseScreen(repo: NikonLinkRepository) {
             }
         }
 
+        // Progress panels live above the grid, never over the content.
+        TransferStatusArea(repo)
+        DeleteStatusArea(deleteState) { repo.clearDeleteState() }
+
         Box(Modifier.weight(1f)) {
             if (!connected) {
                 EmptyState("先连接相机", "连接成功后，这里会显示存储卡里的照片、视频与 RAW。")
+            } else if (visible.isEmpty() && busy) {
+                SkeletonGrid()
             } else if (visible.isEmpty() && !busy) {
                 if (filter == LibraryFilter.MARKED) {
                     EmptyState(
@@ -339,15 +350,6 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                 )
             }
 
-            Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(bottom = if (selection.isNotEmpty()) 92.dp else 0.dp),
-            ) {
-                DeleteStatusArea(deleteState, onClose = { repo.clearDeleteState() })
-                TransferStatusArea(repo)
-            }
 
             pendingDelete?.let { files ->
                 AlertDialog(
@@ -404,6 +406,38 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                             Text("取消", color = PaperDim)
                         }
                     },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkeletonGrid() {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(3),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 130.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        userScrollEnabled = false,
+    ) {
+        items(9) {
+            Column {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(InkCard),
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.6f)
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(InkCard),
                 )
             }
         }
