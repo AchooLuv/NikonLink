@@ -66,6 +66,8 @@ internal fun reconnectDelaySeconds(attempt: Int): Int {
  * Lives for the whole process so the PTP/IP session survives configuration
  * changes and activity restarts.
  */
+private const val PAGE_SIZE = 120
+
 class NikonLinkRepository private constructor(private val app: Application) {
 
     val settings = SettingsStore(app)
@@ -1446,9 +1448,12 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
     // ---------------------------------------------------------------- library
 
+    private var fillJob: Job? = null
+
     fun refreshLibrary() {
         scope.launch {
             if (_state.value !is ConnState.Connected) return@launch
+            fillJob?.cancel()
             _libraryBusy.value = true
             try {
                 val ids = client.storageIds()
@@ -1458,15 +1463,24 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 }
                 allHandles = handles.distinct().sortedDescending()
                 loadedPages = 0
-                _files.value = emptyList()
                 kindByHandle.clear()
                 reconcileBaseline()
-                loadPage()
+                // Build the first page before swapping, so the grid never goes blank.
+                val first = readSlice(0)
+                loadedPages = 1
+                _files.value = first
+                _hasMore.value = allHandles.size > PAGE_SIZE
+                Diagnostics.log("库刷新：相机文件 ${allHandles.size} 个，首批 ${first.size} 个")
+                if (!extrasLoaded && first.isNotEmpty()) {
+                    extrasLoaded = true
+                    runCatching { loadExtras() }
+                }
             } catch (e: Exception) {
                 // Keep the old list; surface nothing louder than a retry affordance.
             } finally {
                 _libraryBusy.value = false
             }
+            if (_hasMore.value) startBackgroundFill()
         }
     }
 
@@ -1482,14 +1496,21 @@ class NikonLinkRepository private constructor(private val app: Application) {
         }
     }
 
-    private suspend fun loadPage() {
-        val pageSize = 120
-        val start = loadedPages * pageSize
-        if (start >= allHandles.size) {
-            _hasMore.value = false
-            return
+    /** Silently pulls the remaining pages so the list matches the card's file count. */
+    private fun startBackgroundFill() {
+        fillJob?.cancel()
+        fillJob = scope.launch {
+            while (_hasMore.value && _state.value is ConnState.Connected) {
+                runCatching { loadPage() }
+                delay(40)
+            }
+            Diagnostics.log("库补齐完成：已加载 ${_files.value.size} 个")
         }
-        val slice = allHandles.subList(start, minOf(start + pageSize, allHandles.size))
+    }
+
+    private suspend fun readSlice(start: Int): List<CameraFile> {
+        if (start >= allHandles.size) return emptyList()
+        val slice = allHandles.subList(start, minOf(start + PAGE_SIZE, allHandles.size))
         val loaded = ArrayList<CameraFile>(slice.size)
         for (handle in slice) {
             val info = runCatching { client.objectInfo(handle) }.getOrNull() ?: continue
@@ -1499,14 +1520,19 @@ class NikonLinkRepository private constructor(private val app: Application) {
             kindByHandle[file.handle] = file.kind
             loaded += file
         }
+        return loaded
+    }
+
+    private suspend fun loadPage() {
+        val start = loadedPages * PAGE_SIZE
+        val loaded = readSlice(start)
+        if (start >= allHandles.size) {
+            _hasMore.value = false
+            return
+        }
         loadedPages++
         _files.value = _files.value + loaded
-        _hasMore.value = loadedPages * pageSize < allHandles.size
-
-        if (!extrasLoaded && loaded.isNotEmpty()) {
-            extrasLoaded = true
-            runCatching { loadExtras() }
-        }
+        _hasMore.value = loadedPages * PAGE_SIZE < allHandles.size
     }
 
     /**
@@ -1783,8 +1809,12 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 var done = 0
                 var failed = 0
                 for (file in files) {
-                    val ok = runCatching { client.deleteObject(file.handle) }.isSuccess
-                    Diagnostics.log("删除相机文件 ${file.name} -> " + if (ok) "OK" else "失败")
+                    val result = runCatching { client.deleteObject(file.handle) }
+                    val ok = result.isSuccess
+                    Diagnostics.log(
+                        "删除相机文件 ${file.name} -> " +
+                            (result.exceptionOrNull()?.let { humanError(it) } ?: "OK"),
+                    )
                     if (ok) {
                         done++
                         if (deleteLocalCopies) deleteLocalCopy(file.name)
@@ -1795,12 +1825,23 @@ class NikonLinkRepository private constructor(private val app: Application) {
                         active = true, done = done, total = files.size, failed = failed,
                     )
                 }
+                // Verify against the body so a silently-ignored delete is reported honestly.
+                val remaining = runCatching {
+                    val ids = client.storageIds()
+                    ids.flatMap { id -> client.objectHandles(id).toList() }.toSet()
+                }.getOrNull()
+                val stillThere = remaining?.let { left -> files.count { it.handle in left } } ?: 0
                 runCatching { refreshLibrary() }
                 if (_queueSupported.value) runCatching { refreshTransferQueue() }
                 _importsVersion.value++
+                Diagnostics.log("删除结束：成功 $done，失败 $failed，相机仍保留 $stillThere")
                 _delete.value = DeleteState(
                     active = false, done = done, total = files.size, failed = failed,
-                    message = if (failed == 0) "已从相机删除 $done 个" else "删除完成：成功 $done，失败 $failed",
+                    message = when {
+                        stillThere > 0 -> "相机仍保留 $stillThere 个文件，删除未生效"
+                        failed == 0 -> "已从相机删除 $done 个"
+                        else -> "删除完成：成功 $done，失败 $failed"
+                    },
                 )
             }
         }

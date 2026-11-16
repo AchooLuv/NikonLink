@@ -37,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -180,7 +181,10 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                         filter == LibraryFilter.MARKED ->
                             if (queueSupported) "相机上标记了 ${queue.size} 个 · 按相机 i 键可标记" else "这台相机不支持标记队列"
                         filter == LibraryFilter.NEW -> "${visible.size} 个未下载 · 可全选后一键下载"
-                        else -> "${files.size} 个文件 · 预览使用相机 JPEG 缩略图"
+                        else -> buildString {
+                            append("${files.size} 个文件 · 预览使用相机 JPEG 缩略图")
+                            if (busy) append(" · 刷新中")
+                        }
                     },
                     color = NikonLinkTheme.colors.dim,
                     fontSize = 12.sp,
@@ -197,11 +201,19 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                 },
                 enabled = connected && !busy && !queueBusy,
             ) {
-                Icon(
-                    Icons.Rounded.Refresh,
-                    contentDescription = "刷新",
-                    tint = if (connected) Paper else PaperDim,
-                )
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = NikonYellow,
+                    )
+                } else {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = "刷新",
+                        tint = if (connected) Paper else PaperDim,
+                    )
+                }
             }
         }
 
@@ -275,6 +287,7 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                                         repo.videoPoster(file.name)
                                     } else null
                             },
+                            enabled = !busy && !deleteState.active,
                             onClick = {
                                 selection = if (file.handle in selection) {
                                     selection - file.handle
@@ -282,7 +295,7 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                                     selection + file.handle
                                 }
                             },
-                            onPlay = if (repo.isImported(file)) {
+                            onPlay = if (repo.isImported(file) && !busy) {
                                 {
                                     if (!repo.openMedia(file)) {
                                         android.widget.Toast.makeText(
@@ -319,6 +332,7 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                     count = selection.size,
                     bytes = visible.filter { it.handle in selection }.sumOf { it.size },
                     onClear = { selection = emptySet() },
+                    enabled = !busy && !deleteState.active,
                     onDownload = {
                         val chosen = visible.filter { it.handle in selection }
                         repo.download(chosen)
@@ -433,6 +447,7 @@ private fun ThumbCell(
     selected: Boolean,
     imported: Boolean,
     load: suspend () -> ByteArray?,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     onPlay: (() -> Unit)? = null,
 ) {
@@ -458,7 +473,7 @@ private fun ThumbCell(
                 color = if (selected) NikonYellow else NikonLinkTheme.colors.line,
                 shape = RoundedCornerShape(12.dp),
             )
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
     ) {
         if (bitmap != null) {
             Image(
@@ -556,6 +571,7 @@ private fun SelectionBar(
     onClear: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
+    enabled: Boolean = true,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -572,14 +588,15 @@ private fun SelectionBar(
                 Text("已选 $count 个", color = Paper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text("共 ${formatBytes(bytes)}", color = PaperDim, fontSize = 11.sp)
             }
-            TextButton(onClick = onClear) { Text("清空", color = PaperDim, fontSize = 12.sp) }
-            TextButton(onClick = onDelete) {
+            TextButton(onClick = onClear, enabled = enabled) { Text("清空", color = PaperDim, fontSize = 12.sp) }
+            TextButton(onClick = onDelete, enabled = enabled) {
                 Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(16.dp), tint = Ember)
                 Spacer(Modifier.size(4.dp))
                 Text("删除", color = Ember, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             Button(
                 onClick = onDownload,
+                enabled = enabled,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = NikonYellow,
