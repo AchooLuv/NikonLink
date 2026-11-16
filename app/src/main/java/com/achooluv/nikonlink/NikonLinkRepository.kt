@@ -1446,6 +1446,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
         return CameraDiscovery.find(Ptp.PORT, network, candidates, timeoutMs = 900)
     }
 
+    /** Debug helper: dumps every object handle/name/size so we can compare with the body. */
     // ---------------------------------------------------------------- library
 
 
