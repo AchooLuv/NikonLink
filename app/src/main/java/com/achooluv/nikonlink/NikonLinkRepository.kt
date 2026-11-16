@@ -1456,6 +1456,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
             fillJob?.cancel()
             _libraryBusy.value = true
             try {
+                val vendorIds = runCatching { client.vendorStorageIds() }.getOrDefault(IntArray(0))
+                for (vid in vendorIds) {
+                    val count = runCatching { client.objectHandles(vid).size }.getOrDefault(-1)
+                    Diagnostics.log("厂商存储 0x${vid.toString(16)} 对象数=$count")
+                }
                 val ids = client.storageIds()
                 val handles = ArrayList<Int>()
                 for (id in ids) {
