@@ -364,11 +364,24 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                         )
                     },
                     text = {
-                        Text(
-                            files.take(8).joinToString("\n") { it.name } +
-                                if (files.size > 8) "\n…" else "",
-                            color = PaperDim, fontSize = 12.sp,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            files.take(8).chunked(2).forEach { pair ->
+                                Row(Modifier.fillMaxWidth()) {
+                                    pair.forEach { file ->
+                                        Text(
+                                            file.name,
+                                            color = PaperDim, fontSize = 12.sp,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                            if (files.size > 8) {
+                                Text("等 ${files.size} 个文件", color = PaperDim, fontSize = 11.sp)
+                            }
+                        }
                     },
                     confirmButton = {
                         TextButton(onClick = {
@@ -676,39 +689,33 @@ private fun DownloadBanner(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
             .background(InkCard, RoundedCornerShape(16.dp))
-            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        name,
-                        color = Paper,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text("$index / $count", color = PaperDim, fontSize = 11.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-                ThinProgress(fraction)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    buildString {
-                        append("${(fraction * 100).toInt()}% · ${formatSpeed(speed)}")
-                        if (eta.isNotBlank()) append(" · 剩余 $eta")
-                    },
-                    color = NikonLinkTheme.colors.dim,
-                    fontSize = 10.5.sp,
-                )
-            }
-            IconButton(onClick = onCancel) {
-                Icon(Icons.Rounded.Close, contentDescription = "取消", tint = PaperDim, modifier = Modifier.size(18.dp))
-            }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "正在下载",
+                color = Paper, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            Text("$index / $count", color = PaperDim, fontSize = 11.sp)
+            TextButton(onClick = onCancel) { Text("取消", color = PaperDim, fontSize = 12.sp) }
         }
+        if (name.isNotBlank()) {
+            Text(name, color = PaperDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(6.dp))
+        ThinProgress(fraction)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            buildString {
+                append("${(fraction * 100).toInt()}% · ${formatSpeed(speed)}")
+                if (eta.isNotBlank()) append(" · 剩余 $eta")
+            },
+            color = NikonLinkTheme.colors.dim,
+            fontSize = 10.5.sp,
+        )
     }
 }
 

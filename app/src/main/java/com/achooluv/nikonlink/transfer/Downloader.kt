@@ -200,6 +200,7 @@ class Downloader(
                 lastUri = publish(file, part).toString()
                 part.delete()
                 settings.markImported(file.handle, file.size)
+                settings.flushImports()
                 doneCount++
                 Diagnostics.log("完成 ${file.name} → 相册")
                 emit()
