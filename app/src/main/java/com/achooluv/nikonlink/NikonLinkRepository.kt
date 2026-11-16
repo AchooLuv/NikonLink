@@ -1459,6 +1459,10 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 val ids = client.storageIds()
                 val handles = ArrayList<Int>()
                 for (id in ids) {
+                    val info = runCatching { client.storageInfo(id) }.getOrNull()
+                    Diagnostics.log("存储 0x${id.toString(16)} 描述=${info?.description ?: "?"}")
+                    // SDRAM is the body's internal buffer (remote shots), not the card.
+                    if (info?.description?.contains("SDRAM", ignoreCase = true) == true) continue
                     runCatching { client.objectHandles(id) }.onSuccess { handles += it.toList() }
                 }
                 allHandles = handles.distinct().sortedDescending()
@@ -1476,7 +1480,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     runCatching { loadExtras() }
                 }
             } catch (e: Exception) {
-                // Keep the old list; surface nothing louder than a retry affordance.
+                // Keep the old list; a failed refresh must not blank the grid.
+                Diagnostics.log("库刷新失败：${humanError(e)}")
             } finally {
                 _libraryBusy.value = false
             }
@@ -1504,7 +1509,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 runCatching { loadPage() }
                 delay(40)
             }
-            Diagnostics.log("库补齐完成：已加载 ${_files.value.size} 个")
+            val unique = _files.value.map { it.name }.distinct().size
+            Diagnostics.log("库补齐完成：已加载 ${_files.value.size} 个，文件名去重后 $unique 个")
         }
     }
 
@@ -1786,6 +1792,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
         val done: Int = 0,
         val total: Int = 0,
         val failed: Int = 0,
+        val currentName: String = "",
         val message: String? = null,
     )
 
@@ -1823,16 +1830,24 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     }
                     _delete.value = _delete.value.copy(
                         active = true, done = done, total = files.size, failed = failed,
+                        currentName = file.name,
                     )
                 }
-                // Verify against the body so a silently-ignored delete is reported honestly.
+                // Verify against the card so a silently-ignored delete is reported honestly.
                 val remaining = runCatching {
                     val ids = client.storageIds()
                     ids.flatMap { id -> client.objectHandles(id).toList() }.toSet()
                 }.getOrNull()
                 val stillThere = remaining?.let { left -> files.count { it.handle in left } } ?: 0
-                runCatching { refreshLibrary() }
+                val deletedHandles = files.filter { f -> remaining == null || f.handle !in remaining }.map { it.handle }.toSet()
+                if (deletedHandles.isNotEmpty()) {
+                    // Drop them locally: a full library refresh costs a page of objectInfo calls.
+                    _files.value = _files.value.filterNot { it.handle in deletedHandles }
+                    allHandles = allHandles.filterNot { it in deletedHandles }
+                    deletedHandles.forEach { kindByHandle.remove(it) }
+                }
                 if (_queueSupported.value) runCatching { refreshTransferQueue() }
+                runCatching { refreshIdentityStorage() }
                 _importsVersion.value++
                 Diagnostics.log("删除结束：成功 $done，失败 $failed，相机仍保留 $stillThere")
                 _delete.value = DeleteState(

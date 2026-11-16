@@ -647,7 +647,7 @@ private fun StoragePanel(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("同步删除已下载文件", color = Paper, fontSize = 13.sp)
-                Text("删除相机文件时一并清理手机上的副本，默认关闭", color = PaperDim, fontSize = 11.sp)
+                Text("删除相机文件时一并清理手机上的副本", color = PaperDim, fontSize = 11.sp)
             }
             Switch(
                 checked = deleteLocalCopies,

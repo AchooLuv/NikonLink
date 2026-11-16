@@ -181,10 +181,7 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                         filter == LibraryFilter.MARKED ->
                             if (queueSupported) "相机上标记了 ${queue.size} 个 · 按相机 i 键可标记" else "这台相机不支持标记队列"
                         filter == LibraryFilter.NEW -> "${visible.size} 个未下载 · 可全选后一键下载"
-                        else -> buildString {
-                            append("${files.size} 个文件 · 预览使用相机 JPEG 缩略图")
-                            if (busy) append(" · 刷新中")
-                        }
+                        else -> "${files.size} 个文件 · 预览使用相机 JPEG 缩略图"
                     },
                     color = NikonLinkTheme.colors.dim,
                     fontSize = 12.sp,
@@ -246,10 +243,6 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                 )
             }
         }
-
-        // Collected in its own leaf so chunk-level progress updates never recompose
-        // the grid (that was the main source of scroll jank).
-        TransferStatusArea(repo)
 
         Box(Modifier.weight(1f)) {
             if (!connected) {
@@ -346,37 +339,14 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                 )
             }
 
-            if (deleteState.active || deleteState.message != null) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(
-                            start = 14.dp, end = 14.dp,
-                            bottom = if (selection.isNotEmpty()) 92.dp else 12.dp,
-                        ),
-                    shape = RoundedCornerShape(16.dp),
-                    color = InkRaised,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, NikonLinkTheme.colors.line),
-                    shadowElevation = 12.dp,
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            if (deleteState.active) "正在删除 ${deleteState.done}/${deleteState.total}"
-                            else deleteState.message.orEmpty(),
-                            color = if (deleteState.failed > 0 && !deleteState.active) Ember else Paper,
-                            fontSize = 13.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (!deleteState.active) {
-                            TextButton(onClick = { repo.clearDeleteState() }) {
-                                Text("关闭", color = PaperDim, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = if (selection.isNotEmpty()) 92.dp else 0.dp),
+            ) {
+                DeleteStatusArea(deleteState, onClose = { repo.clearDeleteState() })
+                TransferStatusArea(repo)
             }
 
             pendingDelete?.let { files ->
@@ -607,6 +577,49 @@ private fun SelectionBar(
                 Spacer(Modifier.size(6.dp))
                 Text("下载", fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
+        }
+    }
+}
+
+@Composable
+private fun DeleteStatusArea(
+    state: NikonLinkRepository.DeleteState,
+    onClose: () -> Unit,
+) {
+    if (!state.active && state.message == null) return
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .background(InkCard, RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (state.active) "正在删除" else "删除完成",
+                color = Paper, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                if (state.total > 0) "${state.done}/${state.total}" else "",
+                color = PaperDim, fontSize = 11.sp,
+            )
+            if (!state.active) {
+                TextButton(onClick = onClose) { Text("关闭", color = PaperDim, fontSize = 12.sp) }
+            }
+        }
+        if (state.active && state.currentName.isNotBlank()) {
+            Text(state.currentName, color = PaperDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(6.dp))
+        if (state.active) {
+            ThinProgress(if (state.total > 0) state.done.toFloat() / state.total else 0f)
+        } else {
+            Text(
+                state.message.orEmpty(),
+                color = if (state.failed > 0) Ember else Mint,
+                fontSize = 12.sp,
+            )
         }
     }
 }
