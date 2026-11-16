@@ -773,7 +773,7 @@ private fun TransferResultBar(
             }
             if (failed > 0) {
                 TextButton(onClick = onRetry) {
-                    Text("重试失败项 ($failed)", color = Mint, fontSize = 12.sp)
+                    Text("重试失败项", color = Mint, fontSize = 12.sp)
                 }
             }
         }
