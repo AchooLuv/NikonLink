@@ -1753,6 +1753,76 @@ class NikonLinkRepository private constructor(private val app: Application) {
         if (failed.isNotEmpty()) download(failed)
     }
 
+    // ------------------------------------------------------ camera deletion
+
+    data class DeleteState(
+        val active: Boolean = false,
+        val done: Int = 0,
+        val total: Int = 0,
+        val failed: Int = 0,
+        val message: String? = null,
+    )
+
+    private val _delete = MutableStateFlow(DeleteState())
+    val deleteState: StateFlow<DeleteState> = _delete
+
+    fun clearDeleteState() {
+        _delete.value = DeleteState()
+    }
+
+    /** Deletes the selected files from the card; phone copies only when asked. */
+    fun deleteFromCamera(files: List<CameraFile>, deleteLocalCopies: Boolean) {
+        if (files.isEmpty()) return
+        if (queueWorker?.isActive == true || _progress.value.active) {
+            _delete.value = DeleteState(message = "有传输正在进行，等结束再删除")
+            return
+        }
+        scope.launch {
+            downloadMutex.withLock {
+                _delete.value = DeleteState(active = true, total = files.size)
+                var done = 0
+                var failed = 0
+                for (file in files) {
+                    val ok = runCatching { client.deleteObject(file.handle) }.isSuccess
+                    Diagnostics.log("删除相机文件 ${file.name} -> " + if (ok) "OK" else "失败")
+                    if (ok) {
+                        done++
+                        if (deleteLocalCopies) deleteLocalCopy(file.name)
+                    } else {
+                        failed++
+                    }
+                    _delete.value = _delete.value.copy(
+                        active = true, done = done, total = files.size, failed = failed,
+                    )
+                }
+                runCatching { refreshLibrary() }
+                if (_queueSupported.value) runCatching { refreshTransferQueue() }
+                _importsVersion.value++
+                _delete.value = DeleteState(
+                    active = false, done = done, total = files.size, failed = failed,
+                    message = if (failed == 0) "已从相机删除 $done 个" else "删除完成：成功 $done，失败 $failed",
+                )
+            }
+        }
+    }
+
+    private fun deleteLocalCopy(name: String) {
+        runCatching {
+            app.contentResolver.delete(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                "${android.provider.MediaStore.Images.Media.DISPLAY_NAME}=?",
+                arrayOf(name),
+            )
+        }
+        runCatching {
+            app.contentResolver.delete(
+                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                "${android.provider.MediaStore.Video.Media.DISPLAY_NAME}=?",
+                arrayOf(name),
+            )
+        }
+    }
+
     /** Clears the "last batch" summary bar. */
     fun clearTransferResult() {
         _failedFiles.value = emptyList()

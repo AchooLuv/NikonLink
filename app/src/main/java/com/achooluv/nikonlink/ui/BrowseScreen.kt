@@ -33,6 +33,10 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -131,10 +135,13 @@ fun BrowseScreen(repo: NikonLinkRepository) {
     val queue by repo.transferQueue.collectAsStateWithLifecycle()
     val queueBusy by repo.queueBusy.collectAsStateWithLifecycle()
     val queueSupported by repo.queueSupported.collectAsStateWithLifecycle()
+    val deleteState by repo.deleteState.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
 
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
     var selection by remember { mutableStateOf(setOf<Int>()) }
+    var pendingDelete by remember { mutableStateOf<List<CameraFile>?>(null) }
+    var syncLocalDelete by remember { mutableStateOf(false) }
     val thumbs = remember { ThumbStore() }
 
     val connected = state is ConnState.Connected
@@ -317,6 +324,102 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                         repo.download(chosen)
                         selection = emptySet()
                     },
+                    onDelete = {
+                        val chosen = visible.filter { it.handle in selection }
+                        syncLocalDelete = repo.settings.deleteLocalCopies.value
+                        pendingDelete = chosen
+                    },
+                )
+            }
+
+            if (deleteState.active || deleteState.message != null) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 14.dp, end = 14.dp,
+                            bottom = if (selection.isNotEmpty()) 92.dp else 12.dp,
+                        ),
+                    shape = RoundedCornerShape(16.dp),
+                    color = InkRaised,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, NikonLinkTheme.colors.line),
+                    shadowElevation = 12.dp,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (deleteState.active) "正在删除 ${deleteState.done}/${deleteState.total}"
+                            else deleteState.message.orEmpty(),
+                            color = if (deleteState.failed > 0 && !deleteState.active) Ember else Paper,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!deleteState.active) {
+                            TextButton(onClick = { repo.clearDeleteState() }) {
+                                Text("关闭", color = PaperDim, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            pendingDelete?.let { files ->
+                AlertDialog(
+                    onDismissRequest = { pendingDelete = null },
+                    containerColor = InkRaised,
+                    title = {
+                        Text(
+                            "从相机删除 ${files.size} 个文件？",
+                            color = Paper, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    text = {
+                        Column {
+                            Text(
+                                files.take(6).joinToString("\n") { it.name } +
+                                    if (files.size > 6) "\n…" else "",
+                                color = PaperDim, fontSize = 12.sp,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { syncLocalDelete = !syncLocalDelete },
+                            ) {
+                                Checkbox(
+                                    checked = syncLocalDelete,
+                                    onCheckedChange = { syncLocalDelete = it },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = NikonYellow,
+                                        uncheckedColor = PaperDim,
+                                        checkmarkColor = Color(0xFF161200),
+                                    ),
+                                )
+                                Text("同时删除手机上的副本", color = Paper, fontSize = 12.sp)
+                            }
+                            Text(
+                                "默认只删相机里的文件，手机已下载的保留",
+                                color = NikonLinkTheme.colors.dim, fontSize = 11.sp,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            repo.deleteFromCamera(files, syncLocalDelete)
+                            selection = emptySet()
+                            pendingDelete = null
+                        }) {
+                            Text("删除", color = Ember, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingDelete = null }) {
+                            Text("取消", color = PaperDim)
+                        }
+                    },
                 )
             }
         }
@@ -452,6 +555,7 @@ private fun SelectionBar(
     bytes: Long,
     onClear: () -> Unit,
     onDownload: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -469,6 +573,11 @@ private fun SelectionBar(
                 Text("共 ${formatBytes(bytes)}", color = PaperDim, fontSize = 11.sp)
             }
             TextButton(onClick = onClear) { Text("清空", color = PaperDim, fontSize = 12.sp) }
+            TextButton(onClick = onDelete) {
+                Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(16.dp), tint = Ember)
+                Spacer(Modifier.size(4.dp))
+                Text("删除", color = Ember, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
             Button(
                 onClick = onDownload,
                 shape = RoundedCornerShape(12.dp),
