@@ -144,8 +144,6 @@ fun BrowseScreen(repo: NikonLinkRepository) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
     var selection by remember { mutableStateOf(setOf<Int>()) }
     var pendingDelete by remember { mutableStateOf<List<CameraFile>?>(null) }
-    var syncOptionVisible by remember { mutableStateOf(false) }
-    var syncLocalDelete by remember { mutableStateOf(false) }
     val thumbs = remember { ThumbStore() }
 
     val connected = state is ConnState.Connected
@@ -326,10 +324,10 @@ fun BrowseScreen(repo: NikonLinkRepository) {
 
             Column(
                 Modifier
-                    .align(Alignment.TopCenter)
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .zIndex(2f)
-                    .padding(top = 6.dp),
+                    .padding(bottom = if (selection.isNotEmpty()) 92.dp else 8.dp),
             ) {
                 TransferStatusArea(repo)
                 DeleteStatusArea(deleteState) { repo.clearDeleteState() }
@@ -349,9 +347,6 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                     },
                     onDelete = {
                         val chosen = visible.filter { it.handle in selection }
-                        val settingOn = repo.settings.deleteLocalCopies.value
-                        syncOptionVisible = !settingOn && chosen.any { repo.isImported(it) }
-                        syncLocalDelete = settingOn
                         pendingDelete = chosen
                     },
                 )
@@ -369,47 +364,15 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                         )
                     },
                     text = {
-                        Column {
-                            Text(
-                                files.take(6).joinToString("\n") { it.name } +
-                                    if (files.size > 6) "\n…" else "",
-                                color = PaperDim, fontSize = 12.sp,
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            if (syncOptionVisible) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { syncLocalDelete = !syncLocalDelete },
-                                ) {
-                                    Checkbox(
-                                        checked = syncLocalDelete,
-                                        onCheckedChange = { syncLocalDelete = it },
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = NikonYellow,
-                                            uncheckedColor = PaperDim,
-                                            checkmarkColor = Color(0xFF161200),
-                                        ),
-                                    )
-                                    Text("同时删除手机上的副本", color = Paper, fontSize = 12.sp)
-                                }
-                            } else if (syncLocalDelete) {
-                                Text(
-                                    "已开启同步删除，手机上的已下载副本会一并删除",
-                                    color = NikonLinkTheme.colors.dim, fontSize = 11.sp,
-                                )
-                            } else {
-                                Text(
-                                    "只删除相机存储卡上的文件，手机上的副本不受影响",
-                                    color = NikonLinkTheme.colors.dim, fontSize = 11.sp,
-                                )
-                            }
-                        }
+                        Text(
+                            files.take(8).joinToString("\n") { it.name } +
+                                if (files.size > 8) "\n…" else "",
+                            color = PaperDim, fontSize = 12.sp,
+                        )
                     },
                     confirmButton = {
                         TextButton(onClick = {
-                            repo.deleteFromCamera(files, syncLocalDelete)
+                            repo.deleteFromCamera(files, repo.settings.deleteLocalCopies.value)
                             selection = emptySet()
                             pendingDelete = null
                         }) {

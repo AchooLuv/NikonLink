@@ -66,7 +66,7 @@ internal fun reconnectDelaySeconds(attempt: Int): Int {
  * Lives for the whole process so the PTP/IP session survives configuration
  * changes and activity restarts.
  */
-private const val PAGE_SIZE = 48
+private const val PAGE_SIZE = 24
 
 class NikonLinkRepository private constructor(private val app: Application) {
 
