@@ -1824,6 +1824,12 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private val _delete = MutableStateFlow(DeleteState())
     val deleteState: StateFlow<DeleteState> = _delete
 
+    /** Clears the downloaded-file records so the grid can show them as new again. */
+    fun clearImportRecords() {
+        settings.clearImportRecords()
+        _importsVersion.value++
+    }
+
     fun clearDeleteState() {
         _delete.value = DeleteState()
     }
