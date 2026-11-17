@@ -46,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.MutableState
@@ -125,6 +126,7 @@ private class ThumbStore(private val maxBytes: Long = 32L * 1024 * 1024) {
     }
 }
 
+@Immutable
 private data class LibraryItem(
     val key: String,
     val files: List<CameraFile>,
