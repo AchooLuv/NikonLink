@@ -281,6 +281,9 @@ fun SettingsScreen(repo: NikonLinkRepository) {
                     toast(context, "下载记录已清除")
                 }) { Text("清除", color = NikonYellow) }
             },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("取消", color = PaperDim) }
+            },
         )
     }
 }
