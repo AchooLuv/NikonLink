@@ -169,14 +169,18 @@ fun BrowseScreen(repo: NikonLinkRepository) {
     val thumbs = remember { ThumbStore() }
 
     val connected = state is ConnState.Connected
-    val importedKeys = remember(files, importsRev) {
-        buildItems(files)
+    // Grouping is independent of download state; rebuilding it on every finished
+    // file would re-group the whole page once per transfer.
+    val items = remember(files) { buildItems(files) }
+    val queueItems = remember(queue) { buildItems(queue) }
+    val importedKeys = remember(items, importsRev) {
+        items
             .filter { item -> item.files.all { repo.isImported(it) } }
             .map { it.key }
             .toSet()
     }
-    val visible = remember(files, filter, queue, importedKeys, importsRev) {
-        val source = if (filter == LibraryFilter.MARKED) buildItems(queue) else buildItems(files)
+    val visible = remember(items, queueItems, filter, importedKeys) {
+        val source = if (filter == LibraryFilter.MARKED) queueItems else items
         source.filter { item ->
             when (filter) {
                 LibraryFilter.ALL, LibraryFilter.MARKED -> true
