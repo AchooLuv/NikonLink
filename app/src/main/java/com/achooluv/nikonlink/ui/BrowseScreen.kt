@@ -161,6 +161,7 @@ fun BrowseScreen(repo: NikonLinkRepository) {
     val queueBusy by repo.queueBusy.collectAsStateWithLifecycle()
     val queueSupported by repo.queueSupported.collectAsStateWithLifecycle()
     val deleteState by repo.deleteState.collectAsStateWithLifecycle()
+    val transferHandles by repo.transferHandles.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
 
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -307,6 +308,7 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                             store = thumbs,
                             selected = item.key in selection,
                             imported = item.key in importedKeys,
+                            downloading = item.files.any { it.handle in transferHandles },
                             load = {
                                 repo.thumbnail(item.primary.handle)
                                     ?: if (item.primary.kind == FileKind.MOVIE && repo.isImported(item.primary)) {
@@ -471,6 +473,7 @@ private fun ThumbCell(
     store: ThumbStore,
     selected: Boolean,
     imported: Boolean,
+    downloading: Boolean = false,
     load: suspend () -> ByteArray?,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -536,6 +539,20 @@ private fun ThumbCell(
                         contentDescription = "已下载",
                         tint = Mint,
                         modifier = Modifier.size(11.dp),
+                    )
+                }
+            } else if (downloading) {
+                Box(
+                    Modifier
+                        .size(18.dp)
+                        .background(Color(0xCC0B0B0C), CircleShape)
+                        .border(1.dp, NikonYellow.copy(alpha = 0.7f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(11.dp),
+                        strokeWidth = 1.5.dp,
+                        color = NikonYellow,
                     )
                 }
             }
