@@ -1731,9 +1731,15 @@ class NikonLinkRepository private constructor(private val app: Application) {
                         list
                     }
                     if (batch.isEmpty()) break
+                    var lastDone = 0
                     val result = runCatching {
                         downloader.download(client, batch, chunk, force = false, partial) { p ->
                             _progress.value = p
+                            // Update "downloaded" badges as each file lands, not at batch end.
+                            if (p.doneCount > lastDone) {
+                                lastDone = p.doneCount
+                                _importsVersion.value++
+                            }
                         }
                     }.getOrNull()
                     if (result != null) {
@@ -1947,6 +1953,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                             supportsPartial = _profile.value?.supportsPartialObject ?: true,
                         ) { p -> _progress.value = p }
                     }
+                    _importsVersion.value++
                     return@launch
                 }
                 delay(700L * (attempt + 1))
