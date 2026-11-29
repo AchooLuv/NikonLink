@@ -141,12 +141,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
         }
     }
 
-    LaunchedEffect(focusMark) {
-        if (focusMark != null) {
-            kotlinx.coroutines.delay(1500)
-            focusMark = null
-        }
-    }
     val busy = capture == NikonLinkRepository.CaptureState.Busy
     val wbControl = controls.find { it.key == "wb" }
     val driveControl = controls.find { it.key == "drive" }
