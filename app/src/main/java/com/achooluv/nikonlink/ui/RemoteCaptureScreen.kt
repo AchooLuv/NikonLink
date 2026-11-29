@@ -293,8 +293,8 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
             val mark = focusMark
             if (mark != null) {
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                    val half = 14.dp.toPx()
-                    val stroke = 2.dp.toPx()
+                    val half = 10.dp.toPx()
+                    val stroke = 1.5.dp.toPx()
                     drawRect(
                         color = NikonYellow,
                         topLeft = androidx.compose.ui.geometry.Offset(mark.x - half, mark.y - half),
