@@ -433,6 +433,10 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
     /** AF-ON: asks the body to run autofocus (0x90C1, no params). */
     fun afDrive(): ByteArray = collect(Ptp.OP_NIKON_AF_DRIVE, intArrayOf())
 
+    fun afDriveCancel() {
+        runCatching { transaction(Ptp.OP_NIKON_AF_DRIVE_CANCEL, intArrayOf()) }
+    }
+
     /** Moves the live-view AF point (0x9205) before driving focus. */
     fun changeAfArea(x: Int, y: Int): ByteArray =
         collect(Ptp.OP_NIKON_CHANGE_AF_AREA, intArrayOf(x, y))

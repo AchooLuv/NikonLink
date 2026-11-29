@@ -122,6 +122,7 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
     val showInterval by repo.settings.showInterval.collectAsStateWithLifecycle()
     val showTimer by repo.settings.showTimer.collectAsStateWithLifecycle()
     val controls by repo.controls.collectAsStateWithLifecycle()
+    val afHolding by repo.afHolding.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -141,12 +142,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
         }
     }
 
-    LaunchedEffect(focusMark) {
-        if (focusMark != null) {
-            kotlinx.coroutines.delay(1500)
-            focusMark = null
-        }
-    }
     val busy = capture == NikonLinkRepository.CaptureState.Busy
     val wbControl = controls.find { it.key == "wb" }
     val driveControl = controls.find { it.key == "drive" }
@@ -307,6 +302,14 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                         size = androidx.compose.ui.geometry.Size(half * 2, half * 2),
                         style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
                     )
+                    if (afHolding) {
+                        drawRect(
+                            color = NikonYellow.copy(alpha = 0.45f),
+                            topLeft = androidx.compose.ui.geometry.Offset(mark.x - half - 6.dp.toPx(), mark.y - half - 6.dp.toPx()),
+                            size = androidx.compose.ui.geometry.Size((half + 6.dp.toPx()) * 2, (half + 6.dp.toPx()) * 2),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
+                        )
+                    }
                 }
             }
             val peakOverlay = peakingFrame
@@ -488,9 +491,17 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     .clip(CircleShape)
                     .background(InkRaised)
                     .border(1.5.dp, if (busy) PaperDim else Color(0x99FFFFFF), CircleShape)
-                    .clickable(enabled = !busy) {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        repo.afOn()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown().also { it.consume() }
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            repo.startAfHold()
+                            try {
+                                waitForUpOrCancellation()
+                            } finally {
+                                repo.stopAfHold()
+                            }
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {

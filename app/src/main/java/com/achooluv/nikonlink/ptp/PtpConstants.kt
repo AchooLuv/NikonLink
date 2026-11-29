@@ -76,8 +76,11 @@ object Ptp {
     /** Nikon vendor op: hand live view to the host (0x90C2, param 0 body / 1 host). */
     const val OP_NIKON_CHANGE_CAMERA_MODE = 0x90C2
 
-    /** Nikon vendor op: stop live view (0x9206). */
-    const val OP_NIKON_END_LIVE_VIEW = 0x9206
+    /** Nikon vendor op: stop live view (0x9202). */
+    const val OP_NIKON_END_LIVE_VIEW = 0x9202
+
+    /** Nikon vendor op: cancel an in-flight AF drive (0x9206). */
+    const val OP_NIKON_AF_DRIVE_CANCEL = 0x9206
 
     /**
      * Nikon vendor op: DeviceReady for InitiateCaptureRecInMedia (0x90C8). SnapBridge

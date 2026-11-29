@@ -547,6 +547,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
         // Leaving the page must not keep firing an interval sequence or burst.
         stopInterval()
         stopBurst()
+        stopAfHold()
         // Only undo what beginRemote actually started; on a plain capture page the
         // camera was never taken over, so touching live view here would disturb it.
         if (_remote.value == RemoteState.Idle) return
@@ -830,6 +831,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private fun startParamRefresh() {
         paramJob?.cancel()
         paramJob = scope.launch {
+            var lastProbe = ""
             while (true) {
                 delay(2500)
                 if (liveViewPaused || captureInFlight) continue
@@ -863,6 +865,58 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 liveViewPaused = false
                 afBusy = false
             }
+        }
+    }
+
+    private var afHoldJob: Job? = null
+    private var afHoldStartedAt: Long? = null
+
+    private val _afHolding = MutableStateFlow(false)
+    val afHolding: StateFlow<Boolean> = _afHolding
+
+    /**
+     * Press-and-hold AF: keeps driving autofocus while the button is held, like a
+     * half-pressed shutter. The body answers DeviceBusy while a cycle runs, which is
+     * expected; the next tick retries.
+     */
+    fun startAfHold() {
+        if (_remote.value != RemoteState.Ready) {
+            _captureNote.value = "取景还在启动，稍后再对焦"
+            return
+        }
+        if (afHoldJob != null) return
+        afHoldStartedAt = System.currentTimeMillis()
+        _afHolding.value = true
+        afHoldJob = scope.launch {
+            var cycles = 0
+            Diagnostics.log("AF 持续对焦开始")
+            try {
+                while (isActive) {
+                    if (_remote.value != RemoteState.Ready) break
+                    if (!afBusy) {
+                        afBusy = true
+                        runCatching { client.afDrive() }.onSuccess { cycles++ }
+                        afBusy = false
+                    }
+                    delay(500)
+                }
+            } finally {
+                afHoldJob = null
+                _afHolding.value = false
+                Diagnostics.log("AF 持续对焦结束，驱动 $cycles 次")
+            }
+        }
+    }
+
+    fun stopAfHold() {
+        val heldMs = afHoldStartedAt?.let { System.currentTimeMillis() - it } ?: 0
+        afHoldStartedAt = null
+        afHoldJob?.cancel()
+        afHoldJob = null
+        _afHolding.value = false
+        // A short tap should be allowed to finish focusing; a long hold is cancelled.
+        if (heldMs > 600) {
+            scope.launch { client.afDriveCancel() }
         }
     }
 
