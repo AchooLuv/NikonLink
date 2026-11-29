@@ -75,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -147,6 +148,11 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
             focusMark = null
         }
     }
+    var afPressed by remember { mutableStateOf(false) }
+    val afScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (afPressed) 0.9f else 1f,
+        label = "afScale",
+    )
     val busy = capture == NikonLinkRepository.CaptureState.Busy
     val wbControl = controls.find { it.key == "wb" }
     val driveControl = controls.find { it.key == "drive" }
@@ -299,8 +305,8 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
             val mark = focusMark
             if (mark != null) {
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                    val half = 14.dp.toPx()
-                    val stroke = 2.dp.toPx()
+                    val half = 10.dp.toPx()
+                    val stroke = 1.5.dp.toPx()
                     drawRect(
                         color = NikonYellow,
                         topLeft = androidx.compose.ui.geometry.Offset(mark.x - half, mark.y - half),
@@ -485,18 +491,44 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                 Modifier
                     .align(Alignment.CenterEnd)
                     .size(64.dp)
+                    .graphicsLayer {
+                        scaleX = afScale
+                        scaleY = afScale
+                    }
                     .clip(CircleShape)
-                    .background(InkRaised)
-                    .border(1.5.dp, if (busy) PaperDim else Color(0x99FFFFFF), CircleShape)
-                    .clickable(enabled = !busy) {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        repo.afOn()
+                    .background(if (afPressed) NikonYellow.copy(alpha = 0.18f) else InkRaised)
+                    .border(
+                        1.5.dp,
+                        when {
+                            busy -> PaperDim
+                            afPressed -> NikonYellow
+                            else -> Color(0x99FFFFFF)
+                        },
+                        CircleShape,
+                    )
+                    .pointerInput(busy) {
+                        awaitEachGesture {
+                            if (busy) return@awaitEachGesture
+                            awaitFirstDown().also { it.consume() }
+                            afPressed = true
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            repo.afOn()
+                            try {
+                                waitForUpOrCancellation()
+                            } finally {
+                                afPressed = false
+                            }
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     "AF",
-                    color = if (busy) PaperDim else Paper,
+                    color = when {
+                        busy -> PaperDim
+                        afPressed -> NikonYellow
+                        else -> Paper
+                    },
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                 )
