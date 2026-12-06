@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/poster.jpg" width="820" alt="NikonLink 尼康图传 · 尼康 Z 系列相机无线传到安卓手机">
+  <img src="docs/screenshots/poster.jpg" width="820" alt="NikonLink 尼康图传 · 连接、浏览与云创滤镜试色">
 </p>
 
 ---
