@@ -20,7 +20,7 @@ android {
         val arm64Only = (project.findProperty("arm64Only") ?: "true").toString().toBoolean()
         if (arm64Only) {
             ndk {
-                abiFilters += "arm64-v8a"
+                abiFilters += listOf("arm64-v8a", "x86_64")
             }
         }
         resourceConfigurations += listOf("zh", "en")
@@ -44,6 +44,7 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
+            versionNameSuffix = "-cloud"
         }
     }
 

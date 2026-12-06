@@ -367,6 +367,32 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
 
     fun thumbnail(handle: Int): ByteArray = collect(Ptp.OP_GET_THUMB, intArrayOf(handle))
 
+    /** Debug helper: read a whole object into memory. */
+    fun probeObjectData(handle: Int): ByteArray {
+        val buffer = java.io.ByteArrayOutputStream(4096)
+        downloadObject(handle) { input, count ->
+            val chunk = ByteArray(count)
+            input.readFully(chunk, 0, count)
+            buffer.write(chunk)
+        }
+        return buffer.toByteArray()
+    }
+
+    /** Debug helper: run an operation and return its response parameters. */
+    fun probeParams(op: Int, params: IntArray, dataOut: ByteArray? = null): IntArray =
+        transaction(op, params, dataOut)
+
+    /** Debug helper: run a vendor operation and return its data phase. */
+    fun probeTransaction(op: Int, params: IntArray, dataOut: ByteArray? = null): ByteArray {
+        val buffer = java.io.ByteArrayOutputStream(256)
+        transaction(op, params, dataOut) { input, count ->
+            val chunk = ByteArray(count)
+            input.readFully(chunk, 0, count)
+            buffer.write(chunk)
+        }
+        return buffer.toByteArray()
+    }
+
     /** Deletes a card object permanently (0x100B DeleteObject). */
     fun deleteObject(handle: Int) {
         collect(Ptp.OP_DELETE_OBJECT, intArrayOf(handle))

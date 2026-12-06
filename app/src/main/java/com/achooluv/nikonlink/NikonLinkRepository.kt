@@ -1447,6 +1447,32 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     /** Debug helper: dumps every object handle/name/size so we can compare with the body. */
+    /** TEMP: dump suspicious 75-byte properties. */
+    fun probeCloudWrite() {
+        scope.launch(Dispatchers.IO) {
+            val codes = intArrayOf(0xD021, 0xD022, 0xD023, 0xD024, 0xD038, 0xD039, 0xD21D, 0xD21E, 0xD21F, 0xD220, 0xD221, 0xD222)
+            val sb = StringBuilder()
+            for (code in codes) {
+                val v = runCatching { client.probeTransaction(0x1015, intArrayOf(code)) }.getOrNull()
+                sb.append("0x").append(code.toString(16)).append(" len=").append(v?.size).append("\n")
+                if (v != null) {
+                    sb.append(v.joinToString("") { "%02X".format(it) }).append("\n")
+                    val utf16 = StringBuilder()
+                    var i = 0
+                    while (i + 1 < v.size) {
+                        val c = ((v[i].toInt() and 0xFF) or ((v[i + 1].toInt() and 0xFF) shl 8))
+                        if (c in 32..0xFFFF && c != 0) utf16.append(c.toChar()) else utf16.append(' ')
+                        i += 2
+                    }
+                    sb.append("UTF16:").append(utf16.toString().take(200)).append("\n")
+                }
+            }
+            val file = java.io.File(app.getExternalFilesDir(null) ?: app.filesDir, "prop_dump.txt")
+            file.writeText(sb.toString())
+            Diagnostics.log("属性详情导出：${file.absolutePath}")
+        }
+    }
+
     // ---------------------------------------------------------------- library
 
 

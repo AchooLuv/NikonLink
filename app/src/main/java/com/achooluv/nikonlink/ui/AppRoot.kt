@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -71,6 +72,7 @@ fun AppRoot(repo: NikonLinkRepository) {
     val tabs = listOf(
         Tab("连接") { Icon(Icons.Rounded.Link, contentDescription = null) },
         Tab("浏览") { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
+        Tab("云创") { Icon(Icons.Rounded.Palette, contentDescription = null) },
         Tab("设置") { Icon(Icons.Rounded.Settings, contentDescription = null) },
     )
 
@@ -109,6 +111,7 @@ fun AppRoot(repo: NikonLinkRepository) {
                                 onRemote = { showRemote = true },
                     )
                     1 -> BrowseScreen(repo)
+                    2 -> CloudScreen()
                     else -> SettingsScreen(repo)
                 }
             }
