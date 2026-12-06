@@ -155,11 +155,21 @@ object CloudCatalog {
         buildMap { pc.keys().forEach { k -> put(k, pc.optString(k)) } }
     }
 
+    private fun decodeSmall(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 240) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
     suspend fun loadCover(context: Context, recipe: CloudRecipe): Bitmap? = withContext(Dispatchers.IO) {
         val dir = File(context.filesDir, "cloud_covers").apply { mkdirs() }
         val file = File(dir, recipe.id + ".jpg")
         if (file.exists()) {
-            BitmapFactory.decodeFile(file.absolutePath)?.let { return@withContext it }
+            decodeSmall(file.readBytes())?.let { return@withContext it }
         }
         if (recipe.coverUrl.isBlank()) return@withContext null
         runCatching {
@@ -171,7 +181,7 @@ object CloudCatalog {
             val bytes = conn.inputStream.use { it.readBytes() }
             conn.disconnect()
             file.writeBytes(bytes)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            decodeSmall(bytes)
         }.getOrNull()
     }
 }

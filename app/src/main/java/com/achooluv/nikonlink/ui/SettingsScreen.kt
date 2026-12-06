@@ -215,7 +215,6 @@ fun SettingsScreen(repo: NikonLinkRepository) {
                     Diagnostics.clear()
                     toast(context, "日志已清空")
                 },
-                onProbeCloud = { repo.probeCloudWrite() },
             )
         }
     }
@@ -385,7 +384,6 @@ private fun SettingsDetail(
     onDeleteLocalCopies: (Boolean) -> Unit,
     onCopyDiagnostics: () -> Unit,
     onClearLogs: () -> Unit,
-    onProbeCloud: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -436,7 +434,6 @@ private fun SettingsDetail(
                 SettingsPage.DIAGNOSTICS -> DiagnosticsPanel(
                     onCopy = onCopyDiagnostics,
                     onClear = onClearLogs,
-                    onProbeCloud = onProbeCloud,
                 )
             }
             Spacer(Modifier.height(40.dp))
@@ -676,7 +673,7 @@ private fun StoragePanel(
 }
 
 @Composable
-private fun DiagnosticsPanel(onCopy: () -> Unit, onClear: () -> Unit, onProbeCloud: () -> Unit) {
+private fun DiagnosticsPanel(onCopy: () -> Unit, onClear: () -> Unit) {
     NikonCard {
         Text("复制诊断信息", color = Paper, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(4.dp))
@@ -699,13 +696,6 @@ private fun DiagnosticsPanel(onCopy: () -> Unit, onClear: () -> Unit, onProbeClo
             color = PaperDim,
             fontSize = 13.sp,
             modifier = Modifier.clickable(onClick = onClear).padding(vertical = 4.dp),
-        )
-        HorizontalDivider(color = NikonLinkTheme.colors.line, modifier = Modifier.padding(vertical = 12.dp))
-        Text(
-            "云创协议探针（调试）",
-            color = PaperDim,
-            fontSize = 13.sp,
-            modifier = Modifier.clickable(onClick = onProbeCloud).padding(vertical = 4.dp),
         )
     }
 }
@@ -731,7 +721,7 @@ private fun AboutCard(
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text("尼康 Z 系列无线图传 · PTP/IP 直连", color = PaperDim, fontSize = 12.sp)
+        Text("尼康 Z 系列无线图传 · PTP/IP 直连 · 云创滤镜预览", color = PaperDim, fontSize = 12.sp)
 
         Spacer(Modifier.height(16.dp))
         AboutLink(label = "项目主页", value = "github.com/AchooLuv/NikonLink", onClick = onOpenRepo)

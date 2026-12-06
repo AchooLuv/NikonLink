@@ -4,7 +4,7 @@
 
 **尼康图传 NikonLink · 简单易用 · 稳定连接 · 极速传图 · 全功能遥控**
 
-尼康 Z 系列相机的无线图传：手机浏览、下载照片 / RAW / 视频，实时取景、点屏对焦、遥控快门、间隔拍摄。支持相机热点（AP）与同一 Wi-Fi（STA），适用于 Z50II、Z8、Z9、Z6III、Z5II、Zf、Z30 等机型，也是 SnapBridge 的替代方案。
+尼康 Z 系列相机的无线图传：手机浏览、下载照片 / RAW / 视频，实时取景、点屏对焦、遥控快门、间隔拍摄；内置尼康云创滤镜库，可直接在照片上试色并导出 JPEG。支持相机热点（AP）与同一 Wi-Fi（STA），适用于 Z50II、Z8、Z9、Z6III、Z5II、Zf、Z30 等机型，也是 SnapBridge 的替代方案。
 
 *Nikon Z wireless tethering & photo transfer for Android (Kotlin, PTP/IP).*
 <p align="center">
@@ -24,6 +24,7 @@
 <p align="center">
   <a href="#连接页">连接</a> ·
   <a href="#浏览页">浏览</a> ·
+  <a href="#云创页">云创</a> ·
   <a href="#遥控拍摄页">遥控拍摄</a> ·
   <a href="#设置页">设置</a>
 </p>
@@ -55,6 +56,17 @@
 | 删除 | 勾选后可批量从相机删除；是否同时清理手机副本由「设置 → 存储」的同步删除开关决定 |
 | 同拍合并 | RAW+JPG 同一张照片合并为一个条目，角标显示 RAW+JPG，下载/删除会同时处理两个文件；列表数量与相机回放一致 |
 | 未下载筛选 | 只看还没取回的文件，配合「全选」一键搬空新片 |
+
+### 云创页
+
+| 功能 | 说明 |
+|---|---|
+| 滤镜库 | 官方公开目录，151 个云创滤镜；封面、作者、发布日期本地缓存 |
+| 搜索与排序 | 顶部搜索；最新 / 作者 / 名称 / 收藏 四种排序，可横向滚动 |
+| 收藏 | 点击 ♥ 收藏，排序「收藏」只显示收藏项，新收藏置顶并持久化 |
+| 试色 | 点任意滤镜进入相册走马灯，左右滑动切换照片，实时套用滤镜 |
+| 对比与导出 | 按住对比原图；保存套用后的 JPEG 到 `Pictures/NikonLink` |
+| 刷新 | 仅刷新目录，参数在试色时按需拉取；封面与图片缓存有上限 |
 
 ### 遥控拍摄页
 
@@ -93,7 +105,7 @@
 
 > 装好之后不必再回网页：**设置 → 关于** 会在有新版本时提示，可直接在 App 内下载并安装。
 
-**要求**：Android 10 (API 29) 及以上，arm64-v8a。APK 约 2.5 MB，不含任何广告或统计 SDK。
+**要求**：Android 10 (API 29) 及以上，arm64-v8a。APK 约 2.9 MB，不含任何广告或统计 SDK。
 
 ---
 
@@ -108,6 +120,6 @@
 
 ## 关键词
 
-尼康图传 · 尼康无线图传 · 尼康相机无线传照片到手机 · 尼康 Z 系列图传 · Z50II 图传 · Z8 图传 · Z9 图传 · 尼康实时取景 · 尼康遥控拍摄 · 点屏对焦 · 遥控快门 · 间隔拍摄 · 峰值对焦 · 取景网格 · SnapBridge 替代 · 相机热点直连 · 尼康 STA 模式 · 相机接入路由器传图 · PTP/IP Android 客户端 · NEF/RAW 下载 · 视频下载 · 断点续传 · 后台传输队列 · Kotlin Compose
+尼康图传 · 尼康无线图传 · 尼康相机无线传照片到手机 · 尼康 Z 系列图传 · Z50II 图传 · Z8 图传 · Z9 图传 · 尼康实时取景 · 尼康遥控拍摄 · 点屏对焦 · 遥控快门 · 间隔拍摄 · 峰值对焦 · 取景网格 · SnapBridge 替代 · 相机热点直连 · 尼康 STA 模式 · 相机接入路由器传图 · PTP/IP Android 客户端 · NEF/RAW 下载 · 视频下载 · 断点续传 · 后台传输队列 · 云创滤镜 · 滤镜试色 · JPEG 导出 · Kotlin Compose
 
-Nikon wireless tethering · Nikon Z photo transfer · Nikon camera to Android · remote shutter · intervalometer · live view · focus peaking · PTP/IP
+Nikon wireless tethering · Nikon Z photo transfer · Nikon camera to Android · remote shutter · intervalometer · live view · focus peaking · Nikon Imaging Cloud recipes · filter preview · PTP/IP

@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -48,12 +49,14 @@ fun AppRoot(repo: NikonLinkRepository) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     var showTutorial by rememberSaveable { mutableStateOf(false) }
     var showRemote by rememberSaveable { mutableStateOf(false) }
+    var tryOnRecipe by remember { mutableStateOf<com.achooluv.nikonlink.cloud.CloudRecipe?>(null) }
 
     // Back / gesture navigation closes the tutorial first; only a second back
     // leaves the app.
     BackHandler(enabled = showTutorial) { showTutorial = false }
     // The remote shutter is a full-screen page; back returns to the connect tab.
     BackHandler(enabled = showRemote) { showRemote = false }
+    BackHandler(enabled = tryOnRecipe != null) { tryOnRecipe = null }
 
     // Keep the screen awake while bytes are moving or while the remote shutter is
     // open; release it as soon as both are done so the phone can sleep again.
@@ -111,7 +114,7 @@ fun AppRoot(repo: NikonLinkRepository) {
                                 onRemote = { showRemote = true },
                     )
                     1 -> BrowseScreen(repo)
-                    2 -> CloudScreen()
+                    2 -> CloudScreen(onTry = { tryOnRecipe = it })
                     else -> SettingsScreen(repo)
                 }
             }
@@ -131,6 +134,14 @@ fun AppRoot(repo: NikonLinkRepository) {
         }
 
         // Full-screen remote shutter, opened from the connected emblem.
+        AnimatedVisibility(
+            visible = tryOnRecipe != null,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { height -> height / 14 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { height -> height / 14 },
+        ) {
+            tryOnRecipe?.let { recipe -> TryOnScreen(recipe = recipe, onClose = { tryOnRecipe = null }) }
+        }
+
         AnimatedVisibility(
             visible = showRemote,
             enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { height -> height / 14 },

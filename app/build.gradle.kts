@@ -12,15 +12,15 @@ android {
         applicationId = "com.achooluv.nikonlink"
         minSdk = 29
         targetSdk = 35
-        versionCode = 81
-        versionName = "0.5.6"
+        versionCode = 82
+        versionName = "0.6.0"
 
         // NikonLink ships for arm64 devices only. Pass -Parm64Only=false to build a
         // host-ABI test APK for an x86_64 emulator.
         val arm64Only = (project.findProperty("arm64Only") ?: "true").toString().toBoolean()
         if (arm64Only) {
             ndk {
-                abiFilters += listOf("arm64-v8a", "x86_64")
+                abiFilters += listOf("arm64-v8a")
             }
         }
         resourceConfigurations += listOf("zh", "en")
