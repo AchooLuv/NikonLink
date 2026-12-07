@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -85,6 +86,7 @@ fun FilterPreviewScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
     var showOriginal by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var drag by remember { mutableStateOf(0f) }
     val rendered = remember { mutableStateMapOf<String, Bitmap>() }
 
     LaunchedEffect(Unit) {
@@ -102,11 +104,10 @@ fun FilterPreviewScreen(
     }
 
     val filters = catalog.orEmpty()
-    val pagerState = rememberPagerState(pageCount = { filters.size })
-    val index = pagerState.currentPage
+    var index by remember { mutableStateOf(0) }
     val current = filters.getOrNull(index)
 
-    LaunchedEffect(pagerState.currentPage, filters, source) {
+    LaunchedEffect(index, filters, source) {
         val src = source ?: return@LaunchedEffect
         if (filters.isEmpty()) return@LaunchedEffect
         val start = (index - 2).coerceAtLeast(0)
@@ -174,39 +175,53 @@ fun FilterPreviewScreen(
                 else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                     val srcAspect = (source?.width?.toFloat() ?: 1.5f) / (source?.height?.toFloat() ?: 1f)
                     val cardAspect = srcAspect.coerceIn(1.2f, 1.9f)
-                    val cardW = maxWidth - 36.dp
-                    val cardH = cardW / cardAspect
-                    val peek = 64.dp
-                    val pagerH = (cardH + peek * 2 + 10.dp).coerceAtMost(maxHeight)
-                    VerticalPager(
-                        state = pagerState,
-                        contentPadding = PaddingValues(vertical = peek),
-                        pageSpacing = 12.dp,
-                        modifier = Modifier.fillMaxWidth().height(pagerH).align(Alignment.Center),
-                    ) { page ->
-                        val recipe = filters.getOrNull(page) ?: filters.first()
-                        val bitmap = rendered[recipe.id] ?: source
-                        val offset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                            .let { kotlin.math.abs(it) }
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 18.dp)
-                                .graphicsLayer {
-                                    val s = 1f - 0.05f * offset.coerceAtMost(1f)
-                                    scaleX = s
-                                    scaleY = s
-                                }
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Ink),
-                        ) {
-                            Image(
-                                bitmap = (if (showOriginal) source else bitmap)?.asImageBitmap() ?: return@VerticalPager,
-                                contentDescription = recipe.name,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                    val cardW = (maxWidth - 36.dp).coerceAtMost((maxHeight * 0.58f) * cardAspect)
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .pointerInput(filters.size) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { drag = 0f },
+                                    onDragEnd = {
+                                        if (drag < -110f && index < filters.lastIndex) index += 1
+                                        else if (drag > 110f && index > 0) index -= 1
+                                        drag = 0f
+                                    },
+                                    onVerticalDrag = { _, d -> drag += d },
+                                )
+                            },
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        MiniCard(filters.getOrNull(index - 1), rendered[filters.getOrNull(index - 1)?.id.orEmpty()] ?: source)
+                        Spacer(Modifier.height(14.dp))
+                        AnimatedContent(
+                            targetState = index,
+                            transitionSpec = {
+                                val forward = targetState > initialState
+                                (slideInVertically(tween(240)) { if (forward) it else -it } + fadeIn(tween(200))) togetherWith
+                                    (slideOutVertically(tween(200)) { if (forward) -it else it } + fadeOut(tween(160)))
+                            },
+                            label = "mainFilter",
+                        ) { idx ->
+                            val recipe = filters.getOrNull(idx) ?: filters.first()
+                            val bitmap = rendered[recipe.id] ?: source
+                            Box(
+                                Modifier
+                                    .width(cardW)
+                                    .height(cardW / cardAspect)
+                                    .clip(RoundedCornerShape(18.dp)),
+                            ) {
+                                Image(
+                                    bitmap = (if (showOriginal) source else bitmap)?.asImageBitmap() ?: return@AnimatedContent,
+                                    contentDescription = recipe.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
+                        Spacer(Modifier.height(14.dp))
+                        MiniCard(filters.getOrNull(index + 1), rendered[filters.getOrNull(index + 1)?.id.orEmpty()] ?: source)
                     }
                 }
             }
@@ -260,3 +275,36 @@ fun FilterPreviewScreen(
     }
 }
 
+
+@Composable
+private fun MiniCard(recipe: CloudRecipe?, bitmap: Bitmap?) {
+    if (recipe == null || bitmap == null) {
+        Spacer(Modifier.height(104.dp))
+        return
+    }
+    Box(
+        Modifier
+            .fillMaxWidth(0.66f)
+            .height(104.dp)
+            .clip(RoundedCornerShape(16.dp)),
+    ) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = recipe.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Text(
+            recipe.name,
+            color = Paper,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(Color(0x99000000))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
