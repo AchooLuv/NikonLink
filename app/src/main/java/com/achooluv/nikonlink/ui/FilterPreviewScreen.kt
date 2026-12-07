@@ -5,11 +5,8 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.width
 import androidx.compose.animation.core.Animatable
@@ -23,16 +20,10 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -71,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import com.achooluv.nikonlink.cloud.CloudCatalog
 import com.achooluv.nikonlink.cloud.CloudRecipe
 import com.achooluv.nikonlink.cloud.RecipeFilter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,8 +82,8 @@ fun FilterPreviewScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
     var showOriginal by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    var drag by remember { mutableStateOf(0f) }
     val rendered = remember { mutableStateMapOf<String, Bitmap>() }
+    val paramsCache = remember { mutableStateMapOf<String, Map<String, String>>() }
 
     LaunchedEffect(Unit) {
         val all = CloudCatalog.loadCached(context).orEmpty()
@@ -102,7 +94,7 @@ fun FilterPreviewScreen(
         } else {
             all.sortedByDescending { it.date }
         }
-        source = RecipeFilter.decode(context, imageUri, 2048)
+        source = RecipeFilter.decode(context, imageUri, 1800)
         if (source == null) loadError = "图片读取失败，可能已被移动或删除"
         if (catalog.isNullOrEmpty()) loadError = if (favoritesOnly) "还没有收藏滤镜，去云创页收藏后再来" else "请先在云创页刷新滤镜"
     }
@@ -111,20 +103,36 @@ fun FilterPreviewScreen(
     var index by remember { mutableStateOf(0) }
     val current = filters.getOrNull(index)
 
+    suspend fun paramsFor(recipe: CloudRecipe): Map<String, String> {
+        if (recipe.params.isNotEmpty()) return recipe.params
+        paramsCache[recipe.id]?.let { return it }
+        val fetched = try {
+            CloudCatalog.fetchParams(recipe.id)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        if (fetched.isNotEmpty()) {
+            paramsCache[recipe.id] = fetched
+            runCatching { CloudCatalog.updateParams(context, recipe, fetched) }
+        }
+        return fetched
+    }
+
     LaunchedEffect(index, filters, source) {
         val src = source ?: return@LaunchedEffect
         if (filters.isEmpty()) return@LaunchedEffect
-        val start = (index - 2).coerceAtLeast(0)
-        val end = (index + 2).coerceAtMost(filters.lastIndex)
-        for (i in start..end) {
+        val order = listOf(index, index - 1, index + 1, index - 2, index + 2)
+            .filter { it in filters.indices }
+        for (i in order) {
             val recipe = filters[i]
             if (rendered.containsKey(recipe.id)) continue
-            val params = if (recipe.params.isNotEmpty()) recipe.params else
-                runCatching { CloudCatalog.fetchParams(recipe.id) }.getOrDefault(emptyMap())
+            val params = paramsFor(recipe)
             rendered[recipe.id] = if (params.isEmpty()) src else withContext(Dispatchers.Default) { RecipeFilter.apply(src, params) }
-            if (recipe.params.isEmpty() && params.isNotEmpty()) runCatching { CloudCatalog.updateParams(context, recipe, params) }
         }
-        rendered.keys.filter { key -> filters.none { it.id == key } }.forEach { rendered.remove(it) }
+        val keep = ((index - 4)..(index + 4)).mapNotNull { filters.getOrNull(it)?.id }.toSet()
+        rendered.keys.filter { it !in keep }.forEach { rendered.remove(it) }
     }
 
     Column(
@@ -287,14 +295,20 @@ fun FilterPreviewScreen(
                         val bitmap = rendered[recipe.id] ?: source ?: return@Button
                         saving = true
                         scope.launch {
-                            val full = withContext(Dispatchers.IO) { RecipeFilter.decode(context, imageUri, 6000) } ?: bitmap
-                            val params = if (recipe.params.isNotEmpty()) recipe.params else
-                                runCatching { CloudCatalog.fetchParams(recipe.id) }.getOrDefault(emptyMap())
-                            val output = if (params.isEmpty()) full else withContext(Dispatchers.Default) { RecipeFilter.apply(full, params) }
-                            val name = "NikonLink_" + (recipe.cameraName.ifBlank { recipe.id }) + "_" + System.currentTimeMillis() + ".jpg"
-                            val ok = RecipeFilter.saveToGallery(context, output, name)
-                            saving = false
-                            Toast.makeText(context, if (ok) "已保存到相册" else "保存失败", Toast.LENGTH_LONG).show()
+                            try {
+                                // Native resolution: the row-wise filter no longer needs a
+                                // second full-image buffer, so 5568 px stays within heap.
+                                val full = withContext(Dispatchers.IO) { RecipeFilter.decode(context, imageUri, 6000) } ?: bitmap
+                                val params = paramsFor(recipe)
+                                val output = if (params.isEmpty()) full else withContext(Dispatchers.Default) { RecipeFilter.apply(full, params) }
+                                val name = "NikonLink_" + (recipe.cameraName.ifBlank { recipe.id }) + "_" + System.currentTimeMillis() + ".jpg"
+                                val ok = RecipeFilter.saveToGallery(context, output, name)
+                                if (output !== bitmap) output.recycle()
+                                if (full !== bitmap && full !== output) full.recycle()
+                                Toast.makeText(context, if (ok) "已保存到相册" else "保存失败", Toast.LENGTH_LONG).show()
+                            } finally {
+                                saving = false
+                            }
                         }
                     },
                     enabled = !saving,
@@ -309,39 +323,5 @@ fun FilterPreviewScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-    }
-}
-
-
-@Composable
-private fun MiniCard(recipe: CloudRecipe?, bitmap: Bitmap?) {
-    if (recipe == null || bitmap == null) {
-        Spacer(Modifier.height(132.dp))
-        return
-    }
-    Box(
-        Modifier
-            .fillMaxWidth(0.66f)
-            .height(132.dp)
-            .clip(RoundedCornerShape(16.dp)),
-    ) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = recipe.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Text(
-            recipe.name,
-            color = Paper,
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .background(Color(0x99000000))
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        )
     }
 }

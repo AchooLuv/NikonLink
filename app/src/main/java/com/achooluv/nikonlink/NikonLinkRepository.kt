@@ -61,13 +61,13 @@ internal fun reconnectDelaySeconds(attempt: Int): Int {
     return schedule[(attempt - 1).coerceIn(0, schedule.lastIndex)]
 }
 
+private const val PAGE_SIZE = 24
+
 /**
  * Single source of truth for the camera link, the library and transfers.
  * Lives for the whole process so the PTP/IP session survives configuration
  * changes and activity restarts.
  */
-private const val PAGE_SIZE = 24
-
 class NikonLinkRepository private constructor(private val app: Application) {
 
     val settings = SettingsStore(app)
@@ -770,9 +770,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
         })
     }
 
-    /** Shows a one-line confirmation under the shutter. */
-    /** Hard resets used when a tool is switched off, independent of cached controls. */
-    /** Puts a control back to its default value (used when its tool is turned off). */
     /** Writes one parameter and refreshes the overlay values. */
     fun setControl(control: CameraControl, raw: Int) {
         scope.launch {
@@ -812,7 +809,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
         }
     }
 
-    /** Keeps the overlay in sync with dial changes made on the body. */
     /** Applies the chosen preview size/compression (takes effect on the next frame). */
     fun applyLiveViewQuality() {
         scope.launch(Dispatchers.IO) { applyLiveViewQualityBlocking() }
@@ -1288,6 +1284,10 @@ class NikonLinkRepository private constructor(private val app: Application) {
         reconnectJob?.cancel()
         reconnectJob = null
         keepAliveJob?.cancel()
+        paramJob?.cancel()
+        paramJob = null
+        liveViewJob?.cancel()
+        liveViewJob = null
         ConnectionService.stop(app)
         wifi.releaseLock()
         // Flip the UI immediately; the PTP CloseSession below is a network round trip.
@@ -1343,6 +1343,10 @@ class NikonLinkRepository private constructor(private val app: Application) {
             return
         }
         if (_state.value is ConnState.Reconnecting) return
+        paramJob?.cancel()
+        paramJob = null
+        liveViewJob?.cancel()
+        liveViewJob = null
         reconnectJob = scope.launch { reconnectLoop(error) }
     }
 
@@ -1358,6 +1362,10 @@ class NikonLinkRepository private constructor(private val app: Application) {
         reconnectJob = null
         keepAliveJob?.cancel()
         keepAliveJob = null
+        paramJob?.cancel()
+        paramJob = null
+        liveViewJob?.cancel()
+        liveViewJob = null
         wifi.releaseLock()
         // Leave the busy state right away: scanner callbacks are silenced by the
         // cancelled job, and the socket teardown below runs in the background.
@@ -1702,8 +1710,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private val _transferHandles = MutableStateFlow<Set<Int>>(emptySet())
     val transferHandles: StateFlow<Set<Int>> = _transferHandles
 
-    private val _queueCount = MutableStateFlow(0)
-
     /**
      * Adds [files] to the background transfer queue. The worker keeps running while
      * the user switches pages, and only one file hits the wire at a time.
@@ -1715,7 +1721,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
             for (file in expanded) {
                 if (pendingFiles.none { it.handle == file.handle }) pendingFiles.addLast(file)
             }
-            _queueCount.value = pendingFiles.size
         }
         _transferHandles.value = _transferHandles.value + expanded.map { it.handle }
         startQueueWorker()
@@ -1731,7 +1736,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     val batch = synchronized(pendingLock) {
                         val list = pendingFiles.toList()
                         pendingFiles.clear()
-                        _queueCount.value = 0
                         list
                     }
                     if (batch.isEmpty()) break
@@ -1806,7 +1810,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
         }
     }.getOrNull()
 
-    /** Resolves and opens an already-imported video; false when it is not on the phone. */
     /** Re-runs only the files that failed last time. */
     fun retryFailed() {
         val failed = _failedFiles.value
@@ -1925,7 +1928,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
         _transferHandles.value = emptySet()
         synchronized(pendingLock) {
             pendingFiles.clear()
-            _queueCount.value = 0
         }
         val job = queueWorker
         if (job != null && job.isActive) {

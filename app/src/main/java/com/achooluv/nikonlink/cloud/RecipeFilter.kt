@@ -13,15 +13,16 @@ import android.os.Environment
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /** Approximate emulation of a Nikon Imaging Recipe on an 8-bit image. */
 object RecipeFilter {
 
+    private val NUMBER = Regex("-?\\d+(\\.\\d+)?")
+
     private fun number(params: Map<String, String>, key: String): Float {
         val raw = params[key] ?: return 0f
         if (raw.equals("gamma", true)) return 0f
-        return Regex("-?\\d+(\\.\\d+)?").find(raw)?.value?.toFloatOrNull() ?: 0f
+        return NUMBER.find(raw)?.value?.toFloatOrNull() ?: 0f
     }
 
     fun apply(source: Bitmap, params: Map<String, String>): Bitmap {
@@ -59,35 +60,48 @@ object RecipeFilter {
         }
 
         val sharpen = ((sharpening + clarity * 0.5f) / 100f).coerceIn(0f, 0.5f)
-        if (sharpen > 0.01f) {
-            val blurred = IntArray(w * h)
+        if (sharpen > 0.01f && w > 0 && h > 0) {
+            var prevRow = IntArray(w)
+            var curRow = IntArray(w)
+            var nextRow = IntArray(w)
+            val outRow = IntArray(w)
+            for (x in 0 until w) {
+                prevRow[x] = pixels[x]
+                curRow[x] = pixels[x]
+                nextRow[x] = pixels[(if (h > 1) w else 0) + x]
+            }
             for (y in 0 until h) {
                 for (x in 0 until w) {
-                    var rr = 0; var gg = 0; var bb = 0; var n = 0
-                    for (dy in -1..1) {
-                        val yy = y + dy
-                        if (yy !in 0 until h) continue
-                        for (dx in -1..1) {
-                            val xx = x + dx
-                            if (xx !in 0 until w) continue
-                            val c = pixels[yy * w + xx]
-                            rr += (c shr 16) and 0xFF
-                            gg += (c shr 8) and 0xFF
-                            bb += c and 0xFF
-                            n++
-                        }
+                    val x0 = if (x > 0) x - 1 else 0
+                    val x1 = if (x < w - 1) x + 1 else w - 1
+                    var rr = 0
+                    var gg = 0
+                    var bb = 0
+                    for (xx in x0..x1) {
+                        var c = prevRow[xx]; rr += (c shr 16) and 0xFF; gg += (c shr 8) and 0xFF; bb += c and 0xFF
+                        c = curRow[xx]; rr += (c shr 16) and 0xFF; gg += (c shr 8) and 0xFF; bb += c and 0xFF
+                        c = nextRow[xx]; rr += (c shr 16) and 0xFF; gg += (c shr 8) and 0xFF; bb += c and 0xFF
                     }
-                    val c = pixels[y * w + x]
+                    val c = curRow[x]
                     val r = (c shr 16) and 0xFF
                     val g = (c shr 8) and 0xFF
                     val b = c and 0xFF
-                    val nr = (r + (r - rr / n) * sharpen).toInt().coerceIn(0, 255)
-                    val ng = (g + (g - gg / n) * sharpen).toInt().coerceIn(0, 255)
-                    val nb = (b + (b - bb / n) * sharpen).toInt().coerceIn(0, 255)
-                    blurred[y * w + x] = (c and 0xFF000000.toInt()) or (nr shl 16) or (ng shl 8) or nb
+                    val n = 3 * (x1 - x0 + 1)
+                    val nr = (r + (r - rr.toFloat() / n) * sharpen).toInt().coerceIn(0, 255)
+                    val ng = (g + (g - gg.toFloat() / n) * sharpen).toInt().coerceIn(0, 255)
+                    val nb = (b + (b - bb.toFloat() / n) * sharpen).toInt().coerceIn(0, 255)
+                    outRow[x] = (c and 0xFF000000.toInt()) or (nr shl 16) or (ng shl 8) or nb
+                }
+                System.arraycopy(outRow, 0, pixels, y * w, w)
+                if (y + 1 < h) {
+                    val swap = prevRow
+                    prevRow = curRow
+                    curRow = nextRow
+                    nextRow = swap
+                    val ny = (y + 2).coerceAtMost(h - 1)
+                    System.arraycopy(pixels, ny * w, nextRow, 0, w)
                 }
             }
-            System.arraycopy(blurred, 0, pixels, 0, pixels.size)
         }
         out.setPixels(pixels, 0, w, 0, 0, w, h)
         return out
@@ -114,7 +128,9 @@ object RecipeFilter {
         }.getOrDefault(0f)
         if (rotation == 0f) bitmap else {
             val matrix = Matrix().apply { postRotate(rotation) }
-            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            bitmap.recycle()
+            rotated
         }
     }
 
@@ -127,9 +143,14 @@ object RecipeFilter {
             }
             val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: return@runCatching false
-            context.contentResolver.openOutputStream(uri)?.use { output ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)
-            } ?: return@runCatching false
+            try {
+                val output = context.contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("无法写入相册")
+                output.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            } catch (e: Exception) {
+                runCatching { context.contentResolver.delete(uri, null, null) }
+                return@runCatching false
+            }
             true
         }.getOrDefault(false)
     }

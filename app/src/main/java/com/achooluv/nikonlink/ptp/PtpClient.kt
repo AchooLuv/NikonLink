@@ -479,12 +479,6 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
         transaction(Ptp.OP_NIKON_CAPTURE_TO_SDRAM, intArrayOf(-1))
     }
 
-    /**
-     * Puts the body into smart-device remote mode, in the order libgphoto2 uses:
-     * ChangeCameraMode first, then StartLiveView.
-     */
-
-
     /** Individual steps so the caller can log which one the body rejects. */
     fun changeCameraMode(mode: Int) {
         transaction(Ptp.OP_NIKON_CHANGE_CAMERA_MODE, intArrayOf(mode))

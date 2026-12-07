@@ -74,7 +74,6 @@ class LeInput(private val input: InputStream) {
         out: java.io.OutputStream,
         length: Int,
         buffer: ByteArray = ByteArray(256 * 1024),
-        onProgress: ((Long) -> Unit)? = null,
     ): Long {
         var left = length
         var total = 0L
@@ -84,7 +83,6 @@ class LeInput(private val input: InputStream) {
             out.write(buffer, 0, n)
             left -= n
             total += n
-            onProgress?.invoke(total)
         }
         return total
     }
@@ -130,35 +128,6 @@ internal fun encodeUtf16z(s: String): ByteArray {
     val bytes = ByteArray(s.length * 2 + 2)
     var i = 0
     for (ch in s) {
-        bytes[i++] = (ch.code and 0xFF).toByte()
-        bytes[i++] = ((ch.code ushr 8) and 0xFF).toByte()
-    }
-    bytes[i] = 0
-    bytes[i + 1] = 0
-    return bytes
-}
-
-/** Decodes a null-terminated UTF-16LE string at [off]; returns text and bytes used. */
-internal fun decodeUtf16z(buf: ByteArray, off: Int): Pair<String, Int> {
-    val sb = StringBuilder()
-    var i = off
-    while (i + 1 < buf.size) {
-        val code = Le.u16(buf, i)
-        i += 2
-        if (code == 0) break
-        sb.append(code.toChar())
-    }
-    return sb.toString() to (i - off)
-}
-
-/** Encodes a PTP string (u8 count incl. terminator, UTF-16LE units). */
-internal fun encodePtpString(s: String): ByteArray {
-    if (s.isEmpty()) return byteArrayOf(0)
-    val units = s.take(254)
-    val bytes = ByteArray(1 + (units.length + 1) * 2)
-    bytes[0] = (units.length + 1).toByte()
-    var i = 1
-    for (ch in units) {
         bytes[i++] = (ch.code and 0xFF).toByte()
         bytes[i++] = ((ch.code ushr 8) and 0xFF).toByte()
     }

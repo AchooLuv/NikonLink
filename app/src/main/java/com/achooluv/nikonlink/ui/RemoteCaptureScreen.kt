@@ -10,12 +10,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -26,9 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,17 +54,14 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +69,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -156,26 +148,30 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
     val busy = capture == NikonLinkRepository.CaptureState.Busy
     val wbControl = controls.find { it.key == "wb" }
     val driveControl = controls.find { it.key == "drive" }
-    val frame by produceState<ImageBitmap?>(initialValue = null, shot) {
-        value = shot?.let { bytes ->
+    val useStill = previewBytes == null
+    val frame by produceState<ImageBitmap?>(initialValue = null, shot, useStill) {
+        value = if (!useStill) null else shot?.let { bytes ->
             withContext(Dispatchers.Default) { runCatching { decodeSampled(bytes, 1400)?.asImageBitmap() }.getOrNull() }
-        }
-    }
-    val peakingFrame by produceState<ImageBitmap?>(initialValue = null, previewBytes, peaking) {
-        // Edge detection is the heaviest per-frame work; cap it at ~8 fps.
-        val now = System.currentTimeMillis()
-        if (!peaking) {
-            value = null
-        } else if (now - lastPeakingAt >= 120) {
-            lastPeakingAt = now
-            value = previewBytes?.let { bytes ->
-                withContext(Dispatchers.Default) { runCatching { renderPeaking(bytes)?.asImageBitmap() }.getOrNull() }
-            }
         }
     }
     val liveFrame by produceState<ImageBitmap?>(initialValue = null, previewBytes) {
         value = previewBytes?.let { bytes ->
             withContext(Dispatchers.Default) { runCatching { decodeSampled(bytes, 1200)?.asImageBitmap() }.getOrNull() }
+        }
+    }
+    val peakingFrame by produceState<ImageBitmap?>(initialValue = null, liveFrame, peaking) {
+        // Reuse the decoded live frame instead of decoding the JPEG a second time.
+        if (!peaking) {
+            value = null
+        } else {
+            val now = System.currentTimeMillis()
+            val src = liveFrame
+            if (src != null && now - lastPeakingAt >= 120) {
+                lastPeakingAt = now
+                value = withContext(Dispatchers.Default) {
+                    runCatching { renderPeaking(src.asAndroidBitmap())?.asImageBitmap() }.getOrNull()
+                }
+            }
         }
     }
 
@@ -914,18 +910,15 @@ private fun controlLabel(control: NikonLinkRepository.CameraControl?): String {
 
 
 /** Sobel edge highlight at low resolution, drawn over the preview for focus peaking. */
-private fun renderPeaking(bytes: ByteArray): android.graphics.Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    if (bounds.outWidth <= 0) return null
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= 400) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-    val w = bitmap.width
-    val h = bitmap.height
+private fun renderPeaking(source: android.graphics.Bitmap): android.graphics.Bitmap? {
+    if (source.width <= 0 || source.height <= 0) return null
+    val scale = 400f / source.width
+    val w = (source.width * scale).toInt().coerceAtLeast(1)
+    val h = (source.height * scale).toInt().coerceAtLeast(1)
+    val small = if (w < source.width) android.graphics.Bitmap.createScaledBitmap(source, w, h, true) else source
     val pixels = IntArray(w * h)
-    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    small.getPixels(pixels, 0, w, 0, 0, w, h)
+    if (small !== source) small.recycle()
     val luma = IntArray(w * h)
     for (i in pixels.indices) {
         val c = pixels[i]

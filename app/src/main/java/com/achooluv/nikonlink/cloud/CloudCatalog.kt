@@ -4,11 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -91,6 +86,10 @@ object CloudCatalog {
     suspend fun refresh(context: Context, onProgress: (Int, Int) -> Unit = { _, _ -> }): List<CloudRecipe> =
         withContext(Dispatchers.IO) {
             val list = fetchList()
+            if (list.isEmpty()) {
+                // Never overwrite a good cache with an empty response.
+                return@withContext CloudCache.recipes ?: loadCached(context) ?: emptyList()
+            }
             onProgress(list.size, list.size)
             // Keep previously resolved parameters for recipes that did not change.
             val previous = CloudCache.recipes?.associateBy { it.id } ?: emptyMap()
