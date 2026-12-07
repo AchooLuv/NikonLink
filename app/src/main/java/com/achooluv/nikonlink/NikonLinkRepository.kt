@@ -1784,6 +1784,10 @@ class NikonLinkRepository private constructor(private val app: Application) {
         return runCatching { app.startActivity(intent); true }.getOrDefault(false)
     }
 
+    /** Local MediaStore URI for an imported still; null for videos or missing files. */
+    fun imageUriFor(file: com.achooluv.nikonlink.camera.CameraFile): android.net.Uri? =
+        if (file.kind == com.achooluv.nikonlink.camera.FileKind.MOVIE) null else findImageUri(file.name)
+
     private fun findImageUri(name: String): android.net.Uri? = runCatching {
         val projection = arrayOf(android.provider.MediaStore.Images.Media._ID)
         val selection = "${android.provider.MediaStore.Images.Media.DISPLAY_NAME}=?"

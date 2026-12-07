@@ -53,7 +53,7 @@ class ConnectionService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_nikon)
-            .setContentTitle("NikonLink")
+            .setContentTitle("")
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)

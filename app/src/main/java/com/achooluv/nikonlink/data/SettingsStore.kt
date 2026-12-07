@@ -44,6 +44,7 @@ class SettingsStore(context: Context) {
     val keepAlive = MutableStateFlow(prefs.getBoolean(KEY_KEEP_ALIVE, true))
     val showRawThumbnails = MutableStateFlow(prefs.getBoolean(KEY_RAW_THUMBS, true))
     val pairJpeg = MutableStateFlow(prefs.getBoolean(KEY_PAIR_JPEG, true))
+    val favoritesOnly = MutableStateFlow(prefs.getBoolean(KEY_FAVORITES_ONLY, false))
     val chunkSize = MutableStateFlow(prefs.getInt(KEY_CHUNK, DEFAULT_CHUNK))
     val keepAliveSeconds = MutableStateFlow(prefs.getInt(KEY_KEEPALIVE_SECONDS, 15))
 
@@ -133,6 +134,11 @@ class SettingsStore(context: Context) {
     fun setShowRawThumbnails(enabled: Boolean) {
         showRawThumbnails.value = enabled
         prefs.edit().putBoolean(KEY_RAW_THUMBS, enabled).apply()
+    }
+
+    fun setFavoritesOnly(enabled: Boolean) {
+        favoritesOnly.value = enabled
+        prefs.edit().putBoolean(KEY_FAVORITES_ONLY, enabled).apply()
     }
 
     fun setPairJpeg(enabled: Boolean) {
@@ -273,7 +279,8 @@ companion object {
         private const val KEY_AUTO_PULL = "auto_pull"
         private const val KEY_KEEP_ALIVE = "keep_alive"
         private const val KEY_RAW_THUMBS = "raw_thumbs"
-        private const val KEY_PAIR_JPEG = "pair_jpeg"
+        private const val KEY_FAVORITES_ONLY = "favorites_only"
+    private const val KEY_PAIR_JPEG = "pair_jpeg"
         private const val KEY_CHUNK = "chunk_size"
         private const val KEY_KEEPALIVE_SECONDS = "keepalive_seconds"
     private const val KEY_SELF_TIMER = "self_timer_seconds"

@@ -2,4 +2,5 @@
 <resources>
     <!-- Launcher label on Chinese devices only; English keeps "NikonLink". -->
     <string name="app_name">尼康图传</string>
+    <string name="launcher_name">尼康图传</string>
 </resources>

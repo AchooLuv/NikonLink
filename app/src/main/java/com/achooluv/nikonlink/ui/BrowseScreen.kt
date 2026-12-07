@@ -30,7 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
@@ -154,7 +154,7 @@ private fun buildItems(source: List<CameraFile>): List<LibraryItem> =
         .sortedByDescending { it.primary.handle }
 
 @Composable
-fun BrowseScreen(repo: NikonLinkRepository) {
+fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> Unit) {
     val state by repo.state.collectAsStateWithLifecycle()
     val files by repo.files.collectAsStateWithLifecycle()
     val busy by repo.libraryBusy.collectAsStateWithLifecycle()
@@ -249,21 +249,20 @@ fun BrowseScreen(repo: NikonLinkRepository) {
             }
         }
 
-        Spacer(Modifier.height(8.dp))
         Row(
             Modifier
                 .fillMaxWidth()
-                .offset(y = (-8).dp)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             LibraryFilter.entries.forEach { f ->
                 FilterChip(
                     selected = filter == f,
                     onClick = { filter = f },
-                    label = { Text(f.label, fontSize = 12.sp) },
-                    shape = RoundedCornerShape(20.dp),
+                    label = { Text(f.label, fontSize = 11.sp) },
+                    modifier = Modifier.height(30.dp),
+                    shape = RoundedCornerShape(9.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = NikonLinkTheme.colors.card,
                         labelColor = PaperDim,
@@ -302,7 +301,7 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 130.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 130.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -329,12 +328,25 @@ fun BrowseScreen(repo: NikonLinkRepository) {
                             },
                             onPlay = if (item.key in importedKeys && !busy) {
                                 {
-                                    if (!repo.openMedia(item.primary)) {
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            "本机找不到这个文件，请重新下载",
-                                            android.widget.Toast.LENGTH_SHORT,
-                                        ).show()
+                                    if (item.primary.kind == FileKind.MOVIE) {
+                                        if (!repo.openMedia(item.primary)) {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "找不到本地文件，请先下载",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    } else {
+                                        val jpg = item.files.firstOrNull { it.kind == FileKind.JPEG }
+                                            ?: item.primary.takeIf { it.kind == FileKind.JPEG }
+                                        val uri = jpg?.let { repo.imageUriFor(it) }
+                                        if (uri == null) {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "这条没有本地 JPG，无法套用滤镜",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        } else onFilterImage(uri)
                                     }
                                 }
                             } else null,
@@ -591,8 +603,8 @@ private fun ThumbCell(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (item.primary.kind == FileKind.MOVIE) Icons.Rounded.PlayArrow else Icons.Rounded.Visibility,
-                            contentDescription = if (item.primary.kind == FileKind.MOVIE) "播放视频" else "查看图片",
+                            if (item.primary.kind == FileKind.MOVIE) Icons.Rounded.PlayArrow else Icons.Rounded.Palette,
+                            contentDescription = if (item.primary.kind == FileKind.MOVIE) "播放视频" else "套用滤镜",
                             tint = NikonYellow,
                             modifier = Modifier.size(13.dp),
                         )

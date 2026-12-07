@@ -97,6 +97,7 @@ fun SettingsScreen(repo: NikonLinkRepository) {
     val keepAliveSeconds by settings.keepAliveSeconds.collectAsStateWithLifecycle()
     val rawThumbs by settings.showRawThumbnails.collectAsStateWithLifecycle()
     val pairJpeg by settings.pairJpeg.collectAsStateWithLifecycle()
+    val favoritesOnly by settings.favoritesOnly.collectAsStateWithLifecycle()
     val pairing by repo.pairing.collectAsStateWithLifecycle()
     val pairingNote by repo.pairingNote.collectAsStateWithLifecycle()
     val chunk by settings.chunkSize.collectAsStateWithLifecycle()
@@ -187,6 +188,7 @@ fun SettingsScreen(repo: NikonLinkRepository) {
                 keepAliveSeconds = keepAliveSeconds,
                 rawThumbs = rawThumbs,
                 pairJpeg = pairJpeg,
+                favoritesOnly = favoritesOnly,
                 onAutoPull = { repo.setAutoPull(it) },
                 onChunk = { settings.setChunkSize(it) },
                 onKeepAlive = {
@@ -199,6 +201,7 @@ fun SettingsScreen(repo: NikonLinkRepository) {
                 },
                 onRawThumbs = { settings.setShowRawThumbnails(it) },
                 onPairJpeg = { settings.setPairJpeg(it) },
+                onFavoritesOnly = { settings.setFavoritesOnly(it) },
                 pairing = pairing,
                 pairingNote = pairingNote,
                 onPairCamera = { repo.pairCamera() },
@@ -368,12 +371,14 @@ private fun SettingsDetail(
     keepAliveSeconds: Int,
     rawThumbs: Boolean,
     pairJpeg: Boolean,
+    favoritesOnly: Boolean,
     onAutoPull: (Boolean) -> Unit,
     onChunk: (Int) -> Unit,
     onKeepAlive: (Boolean) -> Unit,
     onKeepAliveSeconds: (Int) -> Unit,
     onRawThumbs: (Boolean) -> Unit,
     onPairJpeg: (Boolean) -> Unit,
+    onFavoritesOnly: (Boolean) -> Unit,
     pairing: NikonLinkRepository.PairingState,
     pairingNote: String?,
     onPairCamera: () -> Unit,
@@ -416,10 +421,12 @@ private fun SettingsDetail(
                     keepAliveSeconds = keepAliveSeconds,
                     rawThumbs = rawThumbs,
                     pairJpeg = pairJpeg,
+                    favoritesOnly = favoritesOnly,
                     onKeepAlive = onKeepAlive,
                     onKeepAliveSeconds = onKeepAliveSeconds,
                     onRawThumbs = onRawThumbs,
                     onPairJpeg = onPairJpeg,
+                    onFavoritesOnly = onFavoritesOnly,
                     pairing = pairing,
                     pairingNote = pairingNote,
                     onPairCamera = onPairCamera,
@@ -510,10 +517,12 @@ private fun ConnectionPanel(
     keepAliveSeconds: Int,
     rawThumbs: Boolean,
     pairJpeg: Boolean,
+    favoritesOnly: Boolean,
     onKeepAlive: (Boolean) -> Unit,
     onKeepAliveSeconds: (Int) -> Unit,
     onRawThumbs: (Boolean) -> Unit,
     onPairJpeg: (Boolean) -> Unit,
+    onFavoritesOnly: (Boolean) -> Unit,
     pairing: NikonLinkRepository.PairingState,
     pairingNote: String?,
     onPairCamera: () -> Unit,
@@ -572,6 +581,16 @@ private fun ConnectionPanel(
             subtitle = "选中 DSC_0001.NEF 时，如果卡里有同名的 DSC_0001.JPG 就一起下载，方便直接预览与分享。",
             checked = pairJpeg,
             onCheckedChange = onPairJpeg,
+        )
+        HorizontalDivider(
+            color = NikonLinkTheme.colors.line,
+            modifier = Modifier.padding(vertical = 16.dp),
+        )
+        SettingSwitch(
+            title = "仅收藏滤镜",
+            subtitle = "开启后，从浏览页点调色板只显示已收藏的云创滤镜。",
+            checked = favoritesOnly,
+            onCheckedChange = onFavoritesOnly,
         )
         HorizontalDivider(
             color = NikonLinkTheme.colors.line,

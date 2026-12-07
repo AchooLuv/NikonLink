@@ -50,6 +50,8 @@ fun AppRoot(repo: NikonLinkRepository) {
     var showTutorial by rememberSaveable { mutableStateOf(false) }
     var showRemote by rememberSaveable { mutableStateOf(false) }
     var tryOnRecipe by remember { mutableStateOf<com.achooluv.nikonlink.cloud.CloudRecipe?>(null) }
+    var filterImage by remember { mutableStateOf<android.net.Uri?>(null) }
+    val favoritesOnly by repo.settings.favoritesOnly.collectAsStateWithLifecycle()
 
     // Back / gesture navigation closes the tutorial first; only a second back
     // leaves the app.
@@ -57,6 +59,7 @@ fun AppRoot(repo: NikonLinkRepository) {
     // The remote shutter is a full-screen page; back returns to the connect tab.
     BackHandler(enabled = showRemote) { showRemote = false }
     BackHandler(enabled = tryOnRecipe != null) { tryOnRecipe = null }
+    BackHandler(enabled = filterImage != null) { filterImage = null }
 
     // Keep the screen awake while bytes are moving or while the remote shutter is
     // open; release it as soon as both are done so the phone can sleep again.
@@ -113,7 +116,7 @@ fun AppRoot(repo: NikonLinkRepository) {
                         onTutorial = { showTutorial = true },
                                 onRemote = { showRemote = true },
                     )
-                    1 -> BrowseScreen(repo)
+                    1 -> BrowseScreen(repo, onFilterImage = { filterImage = it })
                     2 -> CloudScreen(onTry = { tryOnRecipe = it })
                     else -> SettingsScreen(repo)
                 }
@@ -134,6 +137,16 @@ fun AppRoot(repo: NikonLinkRepository) {
         }
 
         // Full-screen remote shutter, opened from the connected emblem.
+        AnimatedVisibility(
+            visible = filterImage != null,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { height -> height / 14 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { height -> height / 14 },
+        ) {
+            filterImage?.let { uri ->
+                FilterPreviewScreen(uri, favoritesOnly, onClose = { filterImage = null })
+            }
+        }
+
         AnimatedVisibility(
             visible = tryOnRecipe != null,
             enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { height -> height / 14 },
