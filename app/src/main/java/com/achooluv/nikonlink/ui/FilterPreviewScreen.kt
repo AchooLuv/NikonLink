@@ -279,13 +279,13 @@ fun FilterPreviewScreen(
 @Composable
 private fun MiniCard(recipe: CloudRecipe?, bitmap: Bitmap?) {
     if (recipe == null || bitmap == null) {
-        Spacer(Modifier.height(104.dp))
+        Spacer(Modifier.height(132.dp))
         return
     }
     Box(
         Modifier
             .fillMaxWidth(0.66f)
-            .height(104.dp)
+            .height(132.dp)
             .clip(RoundedCornerShape(16.dp)),
     ) {
         Image(
