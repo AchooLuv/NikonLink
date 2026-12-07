@@ -19,6 +19,19 @@
 
 ---
 
+## 下载与安装
+
+1. 到 [Releases](https://github.com/AchooLuv/NikonLink/releases/latest) 下载 `NikonLink-<版本>-arm64.apk`
+2. 允许「安装未知来源应用」，安装后打开
+3. 首次启动授予附近设备 / 位置权限（Android 连接指定 Wi-Fi 必需）
+4. 相机开 Wi-Fi，手机连上同一网络，回到 App 点连接即可
+
+> 装好之后不必再回网页：**设置 → 关于** 会在有新版本时提示，可直接在 App 内下载并安装。
+
+**要求**：Android 10 (API 29) 及以上，arm64-v8a。APK 约 2.9 MB，不含任何广告或统计 SDK。
+
+---
+
 ## 功能一览
 
 <p align="center">
@@ -93,19 +106,6 @@
 | 存储 | 保存位置、同步删除开关、清除下载记录（只忘标记，不删相册文件） |
 | 诊断 | 一键复制机型 / 固件 / 地址 / 最近协议日志，便于反馈问题 |
 | 关于 | 版本信息、项目主页、作者博客；检查更新并在 App 内下载安装 |
-
----
-
-## 下载与安装
-
-1. 到 [Releases](https://github.com/AchooLuv/NikonLink/releases/latest) 下载 `NikonLink-<版本>-arm64.apk`
-2. 允许「安装未知来源应用」，安装后打开
-3. 首次启动授予附近设备 / 位置权限（Android 连接指定 Wi-Fi 必需）
-4. 相机开 Wi-Fi，手机连上同一网络，回到 App 点连接即可
-
-> 装好之后不必再回网页：**设置 → 关于** 会在有新版本时提示，可直接在 App 内下载并安装。
-
-**要求**：Android 10 (API 29) 及以上，arm64-v8a。APK 约 2.9 MB，不含任何广告或统计 SDK。
 
 ---
 
