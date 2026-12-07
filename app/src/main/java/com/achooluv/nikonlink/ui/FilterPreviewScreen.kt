@@ -12,6 +12,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.zIndex
+import kotlin.math.abs
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -175,53 +179,86 @@ fun FilterPreviewScreen(
                 else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                     val srcAspect = (source?.width?.toFloat() ?: 1.5f) / (source?.height?.toFloat() ?: 1f)
                     val cardAspect = srcAspect.coerceIn(1.2f, 1.9f)
-                    val cardW = (maxWidth - 36.dp).coerceAtMost((maxHeight * 0.58f) * cardAspect)
-                    Column(
+                    val gap = 10.dp
+                    val miniScale = 0.64f
+                    val fitHeight = ((maxHeight / 2 - gap - 8.dp) / 1.14f).coerceAtLeast(160.dp)
+                    val mainH = ((maxWidth - 36.dp) / cardAspect).coerceAtMost(fitHeight)
+                    val mainW = mainH * cardAspect
+                    val slot = mainH / 2 + gap + (mainH * miniScale) / 2
+                    val offset = remember { Animatable(0f) }
+                    fun settle() {
+                        scope.launch {
+                            val target = when {
+                                offset.value > 0.18f -> 1f
+                                offset.value < -0.18f -> -1f
+                                else -> 0f
+                            }
+                            offset.animateTo(target, tween(220))
+                            if (target != 0f) {
+                                index = (index + target.toInt()).coerceIn(0, filters.lastIndex)
+                                offset.snapTo(0f)
+                            }
+                        }
+                    }
+                    Box(
                         Modifier
                             .fillMaxSize()
-                            .pointerInput(filters.size) {
+                            .clipToBounds()
+                            .pointerInput(filters.size, slot) {
                                 detectVerticalDragGestures(
-                                    onDragStart = { drag = 0f },
-                                    onDragEnd = {
-                                        if (drag < -110f && index < filters.lastIndex) index += 1
-                                        else if (drag > 110f && index > 0) index -= 1
-                                        drag = 0f
+                                    onDragEnd = { settle() },
+                                    onVerticalDrag = { _, dy ->
+                                        scope.launch {
+                                            offset.snapTo((offset.value - dy / slot.toPx()).coerceIn(-1f, 1f))
+                                        }
                                     },
-                                    onVerticalDrag = { _, d -> drag += d },
                                 )
                             },
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        contentAlignment = Alignment.Center,
                     ) {
-                        MiniCard(filters.getOrNull(index - 1), rendered[filters.getOrNull(index - 1)?.id.orEmpty()] ?: source)
-                        Spacer(Modifier.height(14.dp))
-                        AnimatedContent(
-                            targetState = index,
-                            transitionSpec = {
-                                val forward = targetState > initialState
-                                (slideInVertically(tween(240)) { if (forward) it else -it } + fadeIn(tween(200))) togetherWith
-                                    (slideOutVertically(tween(200)) { if (forward) -it else it } + fadeOut(tween(160)))
-                            },
-                            label = "mainFilter",
-                        ) { idx ->
-                            val recipe = filters.getOrNull(idx) ?: filters.first()
+                        for (i in (index - 2)..(index + 2)) {
+                            if (i !in filters.indices) continue
+                            val recipe = filters[i]
                             val bitmap = rendered[recipe.id] ?: source
+                            val pos = (i - index) - offset.value
+                            if (abs(pos) > 1.7f) continue
+                            val dist = abs(pos).coerceAtMost(1f)
+                            val scale = 1f - (1f - miniScale) * dist
+                            val nameAlpha = ((0.82f - scale) / (0.82f - miniScale)).coerceIn(0f, 1f)
                             Box(
                                 Modifier
-                                    .width(cardW)
-                                    .height(cardW / cardAspect)
+                                    .size(mainW, mainH)
+                                    .zIndex(2f - dist)
+                                    .graphicsLayer {
+                                        translationY = pos * slot.toPx()
+                                        scaleX = scale
+                                        scaleY = scale
+                                    }
                                     .clip(RoundedCornerShape(18.dp)),
                             ) {
                                 Image(
-                                    bitmap = (if (showOriginal) source else bitmap)?.asImageBitmap() ?: return@AnimatedContent,
+                                    bitmap = (if (showOriginal) source else bitmap)?.asImageBitmap() ?: return@BoxWithConstraints,
                                     contentDescription = recipe.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
                                 )
+                                if (nameAlpha > 0.04f) {
+                                    Text(
+                                        recipe.name,
+                                        color = Paper,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .fillMaxWidth()
+                                            .background(Color(0x99000000))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            .graphicsLayer { alpha = nameAlpha },
+                                    )
+                                }
                             }
                         }
-                        Spacer(Modifier.height(14.dp))
-                        MiniCard(filters.getOrNull(index + 1), rendered[filters.getOrNull(index + 1)?.id.orEmpty()] ?: source)
                     }
                 }
             }
