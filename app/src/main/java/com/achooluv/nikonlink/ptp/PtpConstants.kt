@@ -108,28 +108,16 @@ object Ptp {
     const val OP_NIKON_CHANGE_APPLICATION_MODE = 0x9435
 
 
-    /** Nikon vendor op: ClearEvent (0x9461) — drop stale events after a reconnect. */
-    const val OP_NIKON_CLEAR_EVENT = 0x9461
-
     /** LiveViewImageSize (0xD1AC): 1=QVGA, 2=VGA, 3=XGA. */
     const val PROP_LIVE_VIEW_IMAGE_SIZE = 0xD1AC
 
     /** LiveViewImageCompression (0xD1BC): 0=Basic…5=Fine quality priority. */
     const val PROP_LIVE_VIEW_IMAGE_COMPRESSION = 0xD1BC
 
-    /** CameraLiveViewStatus (0xD1B8). */
-    const val PROP_CAMERA_LIVE_VIEW_STATUS = 0xD1B8
-
-    /** LiveViewImageStatus (0xD1BB). */
-    const val PROP_LIVE_VIEW_IMAGE_STATUS = 0xD1BB
-
     /** LiveViewSelector (0xD1A6): 0=still image, 1=video. */
     const val PROP_LIVE_VIEW_SELECTOR = 0xD1A6
     /** Nikon vendor op: pull one queued event (0x90C7). Modern bodies use this. */
     const val OP_NIKON_GET_EVENT = 0x90C7
-    /** Nikon vendor op: delete an SDRAM image (0x0 clears all) to free the buffer. */
-    const val OP_NIKON_DELETE_SDRAM_IMAGE = 0x90C3
-
     // ---- 0x9207 parameters (see libgphoto2 ptp.h) ---------------------------
     /** No autofocus before the release. */
     const val NIKON_CAPTURE_NO_AF = -1

@@ -200,7 +200,7 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
             params += Le.u32(buf, off)
             off += 4
         }
-        return PtpEvent(code, txn, params.toIntArray())
+        return PtpEvent(code, params.toIntArray())
     }
 
     /** Marks the link dead and notifies the owner exactly once per connection. */
@@ -287,7 +287,6 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
         dataOut: ByteArray?,
         sink: ((LeInput, Int) -> Unit)?,
     ): IntArray {
-        val socket = cmdSocket ?: throw PtpLinkException("Not connected")
         val out = cmdOut ?: throw PtpLinkException("Not connected")
         val input = cmdInput ?: throw PtpLinkException("Not connected")
         if (closed) throw PtpLinkException("Not connected")
@@ -317,6 +316,9 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
 
             while (true) {
                 val (type, len) = Frame.readHeader(input)
+                if (len > MAX_PACKET_PAYLOAD) {
+                    throw PtpLinkException("PTP/IP packet too large: $len bytes")
+                }
                 when (type) {
                     Ptp.PKT_START_DATA -> input.skip(len.toLong())
                     Ptp.PKT_DATA, Ptp.PKT_END_DATA -> {
@@ -548,6 +550,9 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
     private fun collect(operation: Int, params: IntArray): ByteArray {
         val buffer = ByteArrayOutputStream(512)
         transaction(operation, params, null) { input, count ->
+            if (count < 0 || count > MAX_PACKET_PAYLOAD) {
+                throw PtpLinkException("PTP/IP data phase too large: $count bytes")
+            }
             val chunk = ByteArray(count)
             input.readFully(chunk, 0, count)
             buffer.write(chunk)
@@ -556,11 +561,8 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
     }
 }
 
-/** A PTP event delivered on the event channel. */
-data class PtpEvent(val code: Int, val transactionId: Int, val params: IntArray) {
-    override fun equals(other: Any?): Boolean =
-        other is PtpEvent && other.code == code && other.transactionId == transactionId &&
-            other.params.contentEquals(params)
+/** Upper bound for a single PTP/IP payload; camera control replies are far smaller. */
+private const val MAX_PACKET_PAYLOAD = 64 * 1024 * 1024
 
-    override fun hashCode(): Int = 31 * code + transactionId + params.contentHashCode()
-}
+/** A PTP event delivered on the event channel. */
+class PtpEvent(val code: Int, val params: IntArray)

@@ -35,8 +35,6 @@ class Downloader(
         val fileName: String = "",
         val index: Int = 0,
         val count: Int = 0,
-        val fileBytes: Long = 0,
-        val fileSize: Long = 0,
         val totalBytes: Long = 0,
         val totalSize: Long = 0,
         val speed: Long = 0,
@@ -51,7 +49,6 @@ class Downloader(
 
     /** Outcome of a batch: how many landed, which ones failed, and where the last one went. */
     data class Result(
-        val done: Int,
         val failed: List<CameraFile>,
         val lastUri: String?,
     )
@@ -64,6 +61,14 @@ class Downloader(
     private fun partFile(file: CameraFile): File =
         File(incomingDir(), "${file.handle}_${file.size}.part")
 
+    /** Drops leftovers from cancelled/aborted downloads after a week. */
+    private fun cleanupStaleParts() {
+        val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+        incomingDir().listFiles()?.forEach { file ->
+            if (file.name.endsWith(".part") && file.lastModified() < cutoff) file.delete()
+        }
+    }
+
     /**
      * Downloads [files] sequentially. Existing `.part` files resume from their
      * current length (GetPartialObject), so an interrupted RAW or movie continues
@@ -73,14 +78,14 @@ class Downloader(
         client: PtpIpClient,
         files: List<CameraFile>,
         chunkSize: Int,
-        force: Boolean = false,
         supportsPartial: Boolean = true,
         onProgress: (Progress) -> Unit,
     ): Result = withContext(Dispatchers.IO) {
-        val queue = files.filter { force || !settings.isImported(it.handle, it.size) }
+        cleanupStaleParts()
+        val queue = files.filter { !settings.isImported(it.handle, it.size) }
         if (queue.isEmpty()) {
             onProgress(Progress(active = false, message = "没有需要下载的文件", doneCount = 0))
-            return@withContext Result(0, emptyList(), null)
+            return@withContext Result(emptyList(), null)
         }
 
         var totalBytes = 0L
@@ -115,8 +120,6 @@ class Downloader(
                         fileName = file.name,
                         index = index + 1,
                         count = queue.size,
-                        fileBytes = fileBytes,
-                        fileSize = file.size,
                         totalBytes = totalBytes + fileBytes,
                         totalSize = totalSize + file.size,
                         speed = speed,
@@ -148,9 +151,27 @@ class Downloader(
                 }
 
                 RandomAccessFile(part, "rw").use { raf ->
+                    var writeError: IOException? = null
                     val rafOut = object : java.io.OutputStream() {
-                        override fun write(b: Int) = raf.write(b)
-                        override fun write(b: ByteArray, off: Int, len: Int) = raf.write(b, off, len)
+                        override fun write(b: Int) {
+                            if (writeError == null) {
+                                try {
+                                    raf.write(b)
+                                } catch (e: IOException) {
+                                    writeError = e
+                                }
+                            }
+                        }
+
+                        override fun write(b: ByteArray, off: Int, len: Int) {
+                            if (writeError == null) {
+                                try {
+                                    raf.write(b, off, len)
+                                } catch (e: IOException) {
+                                    writeError = e
+                                }
+                            }
+                        }
                     }
                     // Reused across chunks: a fresh 256 KiB buffer per chunk would
                     // churn the heap during long transfers.
@@ -165,6 +186,7 @@ class Downloader(
                                 val written = client.downloadRange(file.handle, fileBytes, want) { input, count ->
                                     input.copyTo(rafOut, count, copyBuffer)
                                 }
+                                writeError?.let { throw it }
                                 if (written <= 0L) throw IOException("相机在偏移 $fileBytes 处返回了空数据块")
                                 fileBytes += written
                                 totalBytes += written
@@ -192,6 +214,7 @@ class Downloader(
                             tick()
                             emit()
                         }
+                        writeError?.let { throw it }
                     }
                 }
 
@@ -234,7 +257,7 @@ class Downloader(
                 },
             ),
         )
-        Result(doneCount, failedFiles, lastUri)
+        Result(failedFiles, lastUri)
     }
 
     private fun describe(e: Exception): String = when (e) {

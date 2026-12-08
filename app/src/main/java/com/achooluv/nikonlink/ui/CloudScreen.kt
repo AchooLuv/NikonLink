@@ -61,7 +61,6 @@ private enum class CloudSort(val label: String) { DATE("最新"), AUTHOR("作者
 /** Survives tab switches so covers, scroll and favourites do not flash. */
 private object CloudUiCache {
     val covers = mutableStateMapOf<String, Bitmap>()
-    var listState: androidx.compose.foundation.lazy.LazyListState? = null
     val favorites = mutableStateOf<List<String>>(emptyList())
 }
 
@@ -103,10 +102,15 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
         loading = true
         error = null
         scope.launch {
-            runCatching { CloudCatalog.refresh(context) }
-                .onSuccess { recipes = it }
-                .onFailure { error = it.message ?: "更新失败" }
-            loading = false
+            try {
+                recipes = CloudCatalog.refresh(context)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                error = e.message ?: "更新失败"
+            } finally {
+                loading = false
+            }
         }
     }
 
@@ -208,9 +212,7 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
                 )
             }
         } else {
-            val state = CloudUiCache.listState ?: androidx.compose.foundation.lazy.rememberLazyListState().also {
-                CloudUiCache.listState = it
-            }
+            val state = androidx.compose.foundation.lazy.rememberLazyListState()
             LaunchedEffect(sort, query) {
                 if (visible.isNotEmpty()) state.scrollToItem(0)
             }

@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
  */
 object LanScanner {
 
-    private const val CONCURRENCY = 64
+    private const val CONCURRENCY = 32
     private const val PROGRESS_EVERY = 32
 
     @Suppress("DEPRECATION") // allNetworks is still the only way to see both Wi-Fi links
@@ -94,24 +94,41 @@ object LanScanner {
         timeoutMs: Int = 650,
         extraHost: String? = null,
         onProgress: ((Int) -> Unit)? = null,
-    ): List<String> = withContext(Dispatchers.IO) {
+    ): List<String> = withContext(Dispatchers.IO.limitedParallelism(CONCURRENCY)) {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
         val networks = wifiNetworks(context)
-        val prefixes = LinkedHashSet(subnetsOf(context, networks))
-        if (prefixes.isEmpty()) prefixes += interfaceSubnets()
+        val prefixNetwork = LinkedHashMap<String, Network>()
+        if (cm != null) {
+            networks.forEach { network ->
+                runCatching { cm.getLinkProperties(network) }.getOrNull()?.let { props ->
+                    val prefixes = LinkedHashSet<String>()
+                    collectPrefixes(props, prefixes)
+                    prefixes.forEach { prefix -> prefixNetwork.putIfAbsent(prefix, network) }
+                }
+            }
+        }
+        val prefixes = LinkedHashSet(prefixNetwork.keys)
+        if (prefixes.isEmpty()) {
+            prefixes += interfaceSubnets()
+            prefixes.forEach { prefix -> prefixNetwork.putIfAbsent(prefix, networks.firstOrNull() ?: return@forEach) }
+        }
         extraHost?.trim()?.takeIf { it.count { ch -> ch == '.' } == 3 }?.let { host ->
             prefixes += host.substringBeforeLast('.') + "."
         }
         if (prefixes.isEmpty()) return@withContext emptyList()
 
-        val factory: SocketFactory? = networks.firstOrNull()
-            ?.let { network -> runCatching { network.socketFactory }.getOrNull() }
-
-        val hosts = prefixes.flatMap { prefix -> (1..254).map { "$prefix$it" } }.distinct()
+        val factories = prefixNetwork.mapValues { (_, network) ->
+            runCatching { network.socketFactory }.getOrNull()
+        }
+        val targets = prefixes.flatMap { prefix ->
+            val factory = factories[prefix]
+            (1..254).map { host -> "$prefix$host" to factory }
+        }.distinctBy { it.first }
         val gate = Semaphore(CONCURRENCY)
         val done = AtomicInteger()
 
         coroutineScope {
-            hosts.map { host ->
+            targets.map { (host, factory) ->
                 async {
                     val open = gate.withPermit { reachable(host, port, timeoutMs, factory) }
                     val checked = done.incrementAndGet()

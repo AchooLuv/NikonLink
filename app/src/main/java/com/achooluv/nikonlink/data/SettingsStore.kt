@@ -78,10 +78,6 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_PASS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_PASS, value).apply()
 
-    var lastHost: String
-        get() = prefs.getString(KEY_HOST, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_HOST, value).apply()
-
     /**
      * Camera address per connection mode: the AP body answers on 192.168.1.1 while
      * the same body on a router gets a DHCP lease (e.g. 192.168.1.70), so the two
@@ -91,8 +87,6 @@ class SettingsStore(context: Context) {
 
     fun setHost(mode: ConnectMode, value: String) {
         prefs.edit().putString(hostKey(mode), value).apply()
-        // Kept for older builds / diagnostics; nothing reads it for connection setup.
-        lastHost = value
     }
 
     private fun hostKey(mode: ConnectMode): String = when (mode) {

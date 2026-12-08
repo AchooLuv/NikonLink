@@ -104,7 +104,6 @@ data class DeviceInfo(
 data class StorageInfo(
     val storageId: Int,
     val description: String,
-    val volumeLabel: String,
     val maxCapacity: Long,
     val freeSpace: Long,
 )
@@ -178,7 +177,6 @@ internal object Datasets {
         return StorageInfo(
             storageId = storageId,
             description = description,
-            volumeLabel = label,
             maxCapacity = if (capacity < 0) 0 else capacity,
             freeSpace = if (free < 0) 0 else free,
         )

@@ -269,7 +269,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     ToolIcon(
                         icon = Icons.Rounded.Timelapse,
                         description = "间隔拍摄",
-                        enabled = true,
                         active = intervalState.running,
                         onClick = {
                             if (intervalState.running) repo.stopInterval() else editingInterval = true
@@ -280,7 +279,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     ToolIcon(
                         icon = Icons.Rounded.GridOn,
                         description = "网格线",
-                        enabled = true,
                         active = gridLines,
                         onClick = { repo.settings.setGridLines(!gridLines) },
                     )
@@ -289,7 +287,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     ToolIcon(
                         icon = Icons.Rounded.CenterFocusStrong,
                         description = "峰值对焦",
-                        enabled = true,
                         active = peaking,
                         onClick = { repo.settings.setFocusPeaking(!peaking) },
                     )
@@ -298,7 +295,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     ToolIcon(
                         icon = Icons.Rounded.WbSunny,
                         description = "白平衡",
-                        enabled = true,
                         active = (wbControl?.current ?: 2) != 2,
                         onClick = { if (wbControl?.writable == true) editing = wbControl },
                     )
@@ -307,7 +303,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     ToolIcon(
                         icon = Icons.Rounded.BurstMode,
                         description = "驱动模式",
-                        enabled = true,
                         active = (driveControl?.current ?: 1) != 1,
                         onClick = { if (driveControl?.writable == true) editing = driveControl },
                     )
@@ -563,24 +558,19 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
 private fun ToolIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
-    enabled: Boolean,
     active: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
         Modifier
             .size(34.dp)
-            .clickable(enabled = enabled) { onClick() },
+            .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon,
             contentDescription = description,
-            tint = when {
-                !enabled -> Color.White.copy(alpha = 0.35f)
-                active -> NikonYellow
-                else -> Color.White
-            },
+            tint = if (active) NikonYellow else Color.White,
             modifier = Modifier.size(20.dp),
         )
     }
@@ -780,7 +770,6 @@ private fun OsdCell(
     enabled: Boolean,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    valueSize: androidx.compose.ui.unit.TextUnit = 15.sp,
 ) {
     val alpha = if (enabled) 1f else 0.35f
     Column(
@@ -794,7 +783,7 @@ private fun OsdCell(
         Text(
             value,
             color = Color.White.copy(alpha = alpha),
-            fontSize = valueSize,
+            fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             textAlign = TextAlign.Center,

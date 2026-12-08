@@ -87,20 +87,12 @@ class LeInput(private val input: InputStream) {
         return total
     }
 
-    fun u16(): Int {
-        readFully(scratch, 0, 2)
-        return Le.u16(scratch, 0)
-    }
-
     fun u32(): Int {
         readFully(scratch, 0, 4)
         return Le.u32(scratch, 0)
     }
 
-    fun u64(): Long {
-        readFully(scratch, 0, 8)
-        return Le.u64(scratch, 0)
-    }
+
 }
 
 /** Reads/writes the 8-byte length+type prefix shared by every PTP/IP packet. */

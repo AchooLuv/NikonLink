@@ -64,6 +64,9 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import com.achooluv.nikonlink.ConnState
 import com.achooluv.nikonlink.NikonLinkRepository
 import com.achooluv.nikonlink.camera.CameraFile
@@ -165,9 +168,11 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
     val queue by repo.transferQueue.collectAsStateWithLifecycle()
     val queueBusy by repo.queueBusy.collectAsStateWithLifecycle()
     val queueSupported by repo.queueSupported.collectAsStateWithLifecycle()
-    val deleteState by repo.deleteState.collectAsStateWithLifecycle()
+    val deleting by repo.deleteState.map { it.active }.distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = false)
     val transferHandles by repo.transferHandles.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
     var selection by remember { mutableStateOf(setOf<String>()) }
@@ -196,6 +201,9 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
                 LibraryFilter.RAW -> item.files.any { it.kind == FileKind.RAW }
             }
         }
+    }
+    val selectedItems = remember(visible, selection) {
+        visible.filter { it.key in selection }
     }
 
     LaunchedEffect(filter, connected) {
@@ -320,7 +328,7 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
                                         repo.videoPoster(item.primary.name)
                                     } else null
                             },
-                            enabled = !busy && !deleteState.active,
+                            enabled = !busy && !deleting,
                             onClick = {
                                 selection = if (item.key in selection) {
                                     selection - item.key
@@ -331,24 +339,28 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
                             onPlay = if (item.key in importedKeys && !busy) {
                                 {
                                     if (item.primary.kind == FileKind.MOVIE) {
-                                        if (!repo.openMedia(item.primary)) {
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                "找不到本地文件，请先下载",
-                                                android.widget.Toast.LENGTH_SHORT,
-                                            ).show()
+                                        scope.launch {
+                                            if (!repo.openMedia(item.primary)) {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "找不到本地文件，请先下载",
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
                                         }
                                     } else {
                                         val jpg = item.files.firstOrNull { it.kind == FileKind.JPEG }
                                             ?: item.primary.takeIf { it.kind == FileKind.JPEG }
-                                        val uri = jpg?.let { repo.imageUriFor(it) }
-                                        if (uri == null) {
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                "这条没有本地 JPG，无法套用滤镜",
-                                                android.widget.Toast.LENGTH_SHORT,
-                                            ).show()
-                                        } else onFilterImage(uri)
+                                        scope.launch {
+                                            val uri = jpg?.let { repo.imageUriFor(it) }
+                                            if (uri == null) {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "这条没有本地 JPG，无法套用滤镜",
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
+                                            } else onFilterImage(uri)
+                                        }
                                     }
                                 }
                             } else null,
@@ -380,24 +392,22 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
                     .padding(bottom = if (selection.isNotEmpty()) 92.dp else 8.dp),
             ) {
                 TransferStatusArea(repo)
-                DeleteStatusArea(deleteState) { repo.clearDeleteState() }
+                DeleteStatusHost(repo)
             }
 
             if (selection.isNotEmpty()) {
                 SelectionBar(
                     modifier = Modifier.align(Alignment.BottomCenter),
                     count = selection.size,
-                    bytes = visible.filter { it.key in selection }.sumOf { it.size },
+                    bytes = selectedItems.sumOf { it.size },
                     onClear = { selection = emptySet() },
-                    enabled = !busy && !deleteState.active,
+                    enabled = !busy && !deleting,
                     onDownload = {
-                        val chosen = visible.filter { it.key in selection }.flatMap { it.files }
-                        repo.download(chosen)
+                        repo.download(selectedItems.flatMap { it.files })
                         selection = emptySet()
                     },
                     onDelete = {
-                        val chosen = visible.filter { it.key in selection }.flatMap { it.files }
-                        pendingDelete = chosen
+                        pendingDelete = selectedItems.flatMap { it.files }
                     },
                 )
             }
@@ -663,6 +673,12 @@ private fun SelectionBar(
             }
         }
     }
+}
+
+@Composable
+private fun DeleteStatusHost(repo: NikonLinkRepository) {
+    val state by repo.deleteState.collectAsStateWithLifecycle()
+    DeleteStatusArea(state) { repo.clearDeleteState() }
 }
 
 @Composable

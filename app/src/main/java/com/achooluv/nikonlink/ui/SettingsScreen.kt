@@ -1044,7 +1044,11 @@ private fun progressLabel(state: UpdateManager.State): String = when (state) {
 }
 
 private fun openUrl(context: Context, url: String) {
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: android.content.ActivityNotFoundException) {
+        toast(context, "没有可打开这个链接的应用")
+    }
 }
 
 private fun toast(context: Context, text: String) {
