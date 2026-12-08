@@ -3,11 +3,9 @@ package com.achooluv.nikonlink.cloud
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
-import android.graphics.Matrix
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -108,32 +106,8 @@ object RecipeFilter {
         return out
     }
 
-    suspend fun decode(context: Context, uri: Uri, maxSide: Int): Bitmap? = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return@withContext null
-        val rotation = runCatching {
-            resolver.openInputStream(uri)?.use { input ->
-                when (android.media.ExifInterface(input).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
-                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
-                }
-            } ?: 0f
-        }.getOrDefault(0f)
-        if (rotation == 0f) bitmap else {
-            val matrix = Matrix().apply { postRotate(rotation) }
-            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-            bitmap.recycle()
-            rotated
-        }
-    }
+    suspend fun decode(context: Context, uri: Uri, maxSide: Int): Bitmap? =
+        com.achooluv.nikonlink.util.BitmapDecoding.fromUri(context, uri, maxSide)
 
     suspend fun saveToGallery(context: Context, bitmap: Bitmap, displayName: String): Boolean = withContext(Dispatchers.IO) {
         runCatching {

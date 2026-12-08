@@ -10,6 +10,7 @@ import android.content.Intent
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.achooluv.nikonlink.Diagnostics
 import com.achooluv.nikonlink.MainActivity
 import com.achooluv.nikonlink.R
 
@@ -82,9 +83,15 @@ class ConnectionService : Service() {
         private const val NOTIFICATION_ID = 4101
         private const val EXTRA_TEXT = "text"
 
-        fun start(context: Context, text: String) {
+        fun start(context: Context, text: String): Boolean {
             val intent = Intent(context, ConnectionService::class.java).putExtra(EXTRA_TEXT, text)
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            return try {
+                ContextCompat.startForegroundService(context, intent)
+                true
+            } catch (e: Exception) {
+                Diagnostics.log("前台服务启动失败：${e.message}")
+                false
+            }
         }
 
         fun update(context: Context, text: String) {
@@ -92,7 +99,7 @@ class ConnectionService : Service() {
         }
 
         fun stop(context: Context) {
-            runCatching { context.stopService(Intent(context, ConnectionService::class.java)) }
+            context.stopService(Intent(context, ConnectionService::class.java))
         }
     }
 }

@@ -99,7 +99,7 @@ fun ConnectScreen(
         ) {
             Spacer(Modifier.height(20.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            StatusEmblem(state = state, onRemote = if (state is ConnState.Connected) onRemote else null)
+            StatusEmblem(state = state, onRemote = onRemote)
         }
 
         Spacer(Modifier.height(if (connected) 18.dp else 26.dp))
@@ -427,7 +427,7 @@ private fun StepLine(number: String, text: String) {
 }
 
 @Composable
-private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
+private fun StatusEmblem(state: ConnState, onRemote: () -> Unit) {
     val connected = state is ConnState.Connected
     val busy = state is ConnState.Connecting || state is ConnState.Reconnecting
     val failed = state is ConnState.Error
@@ -499,7 +499,7 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
         Modifier
             .size(232.dp)
             .clip(RoundedCornerShape(116.dp))
-            .clickable(enabled = connected && onRemote != null) { onRemote?.invoke() },
+            .clickable(enabled = connected) { onRemote() },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {

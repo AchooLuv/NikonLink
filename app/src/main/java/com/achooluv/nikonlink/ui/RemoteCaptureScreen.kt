@@ -1,6 +1,5 @@
 package com.achooluv.nikonlink.ui
 
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -251,7 +250,7 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
-                    modeControl?.let { controlLabel(it) } ?: (info?.mode ?: "—"),
+                    modeControl?.let { repo.controlLabel(it) } ?: (info?.mode ?: "—"),
                     color = Color.White,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
@@ -341,7 +340,7 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                         (controls.find { it.key == "mode" }?.current == 1 || info?.mode == "M")
                     OsdCell(
                         label = label,
-                        value = control?.let { controlLabel(it) } ?: (fallback ?: "—"),
+                        value = repo.controlLabel(control) ?: (fallback ?: "—"),
                         enabled = writable && !evBlocked,
                         onClick = if (writable) {
                             {
@@ -791,25 +790,7 @@ private fun OsdCell(
     }
 }
 
-private fun controlLabel(control: NikonLinkRepository.CameraControl?): String {
-    if (control == null) return "—"
-    control.options.firstOrNull { it.raw == control.current }?.label?.let { return it }
-    val raw = control.current
-    if (raw < 0) return "—"
-    return when (control.key) {
-        "aperture" -> "f/%.1f".format(raw / 100.0)
-        "shutter" -> when {
-            raw <= 0 -> "—"
-            raw >= 10_000 -> "%.1fs".format(raw / 10_000.0)
-            else -> "1/${(10_000.0 / raw).toInt()}"
-        }
-        "ev" -> if (raw > 0) "+%.1f".format(raw / 1000.0) else "%.1f".format(raw / 1000.0)
-        "mode" -> when (raw) {
-            1 -> "M"; 2 -> "AUTO"; 3 -> "A"; 4 -> "S"; 5 -> "P"; else -> raw.toString()
-        }
-        else -> raw.toString()
-    }
-}
+
 
 
 
@@ -827,12 +808,12 @@ private fun LiveViewport(
     val useStill = previewBytes == null
     val frame by produceState<ImageBitmap?>(initialValue = null, shot, useStill) {
         value = if (!useStill) null else shot?.let { bytes ->
-            withContext(Dispatchers.Default) { runCatching { decodeSampled(bytes, 1400)?.asImageBitmap() }.getOrNull() }
+            withContext(Dispatchers.Default) { com.achooluv.nikonlink.util.BitmapDecoding.sampledBytes(bytes, 2800)?.asImageBitmap() }
         }
     }
     val liveFrame by produceState<ImageBitmap?>(initialValue = null, previewBytes) {
         value = previewBytes?.let { bytes ->
-            withContext(Dispatchers.Default) { runCatching { decodeSampled(bytes, 1200)?.asImageBitmap() }.getOrNull() }
+            withContext(Dispatchers.Default) { com.achooluv.nikonlink.util.BitmapDecoding.sampledBytes(bytes, 2400)?.asImageBitmap() }
         }
     }
     val peakingFrame by produceState<ImageBitmap?>(initialValue = null, liveFrame, peaking) {
@@ -960,17 +941,7 @@ private fun renderPeaking(source: android.graphics.Bitmap): android.graphics.Bit
 private var lastPeakingAt = 0L
 
 /** Decodes a JPEG down to roughly [maxDim] px, so a 24 MP shot is never fully inflated. */
-private fun decodeSampled(bytes: ByteArray, maxDim: Int): android.graphics.Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= maxDim || bounds.outHeight / (sample * 2) >= maxDim) {
-        sample *= 2
-    }
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-}
+
 
 /** Ruler-style picker: drag the tick strip, release to write. */
 @Composable

@@ -27,11 +27,22 @@ internal object Le {
     fun u16(buf: ByteArray, off: Int): Int =
         (buf[off].toInt() and 0xFF) or ((buf[off + 1].toInt() and 0xFF) shl 8)
 
+    fun u16(buf: ByteArray, off: Int, little: Boolean): Int =
+        if (little) u16(buf, off)
+        else ((buf[off].toInt() and 0xFF) shl 8) or (buf[off + 1].toInt() and 0xFF)
+
     fun u32(buf: ByteArray, off: Int): Int =
         (buf[off].toInt() and 0xFF) or
             ((buf[off + 1].toInt() and 0xFF) shl 8) or
             ((buf[off + 2].toInt() and 0xFF) shl 16) or
             ((buf[off + 3].toInt() and 0xFF) shl 24)
+
+    fun u32(buf: ByteArray, off: Int, little: Boolean): Int =
+        if (little) u32(buf, off)
+        else ((buf[off].toInt() and 0xFF) shl 24) or
+            ((buf[off + 1].toInt() and 0xFF) shl 16) or
+            ((buf[off + 2].toInt() and 0xFF) shl 8) or
+            (buf[off + 3].toInt() and 0xFF)
 
     fun u64(buf: ByteArray, off: Int): Long {
         var v = 0L

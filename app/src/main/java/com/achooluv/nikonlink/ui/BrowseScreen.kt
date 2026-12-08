@@ -1,7 +1,6 @@
 package com.achooluv.nikonlink.ui
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -74,8 +73,6 @@ import com.achooluv.nikonlink.camera.FileKind
 import com.achooluv.nikonlink.camera.formatBytes
 import com.achooluv.nikonlink.camera.formatEta
 import com.achooluv.nikonlink.camera.formatSpeed
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 private enum class LibraryFilter(val label: String) {
     ALL("全部"),
@@ -514,7 +511,9 @@ private fun ThumbCell(
     LaunchedEffect(item.primary.handle, bitmap == null) {
         if (bitmap == null) {
             val bytes = load()
-            val decoded = bytes?.let { decodeThumbnail(it) }
+            val decoded = bytes?.let {
+                com.achooluv.nikonlink.util.BitmapDecoding.sampledBytes(it, 360, android.graphics.Bitmap.Config.RGB_565)
+            }
             if (decoded != null) store.put(item.primary.handle, decoded) else store.markEmpty(item.primary.handle)
         }
     }
@@ -868,16 +867,4 @@ private fun EmptyState(title: String, body: String) {
     }
 }
 
-private suspend fun decodeThumbnail(bytes: ByteArray): Bitmap? = withContext(Dispatchers.Default) {
-    if (bytes.isEmpty()) return@withContext null
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    var sample = 1
-    val target = 360
-    while (bounds.outWidth / sample > target) sample *= 2
-    val options = BitmapFactory.Options().apply {
-        inSampleSize = sample
-        inPreferredConfig = Bitmap.Config.RGB_565
-    }
-    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) }.getOrNull()
-}
+

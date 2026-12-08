@@ -2,7 +2,6 @@ package com.achooluv.nikonlink.cloud
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -140,6 +139,23 @@ object CloudCatalog {
         }
     }
 
+    private const val PREFS = "nikonlink.cloud"
+    private const val FAVORITE_ORDER = "favorite_order"
+    private const val FAVORITES = "favorites"
+
+    fun loadFavoriteOrder(context: Context): List<String> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val stored = prefs.getString(FAVORITE_ORDER, "").orEmpty()
+        return if (stored.isBlank()) {
+            (prefs.getStringSet(FAVORITES, emptySet()) ?: emptySet()).toList()
+        } else stored.split(",").filter { it.isNotBlank() }
+    }
+
+    fun saveFavoriteOrder(context: Context, ids: List<String>) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(FAVORITE_ORDER, ids.joinToString(",")).apply()
+    }
+
     suspend fun fetchParams(id: String): Map<String, String> = withContext(Dispatchers.IO) {
         val conn = (URL(DETAIL_URL + id + "?sortType=0&isPagenation=false").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -154,15 +170,8 @@ object CloudCatalog {
         buildMap { pc.keys().forEach { k -> put(k, pc.optString(k)) } }
     }
 
-    private fun decodeSmall(bytes: ByteArray): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0) return null
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 240) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-    }
+    private fun decodeSmall(bytes: ByteArray): Bitmap? =
+        com.achooluv.nikonlink.util.BitmapDecoding.sampledBytes(bytes, 240)
 
     suspend fun loadCover(context: Context, recipe: CloudRecipe): Bitmap? = withContext(Dispatchers.IO) {
         val dir = File(context.filesDir, "cloud_covers").apply { mkdirs() }

@@ -677,6 +677,14 @@ class NikonLinkRepository private constructor(private val app: Application) {
         else -> emptyList()
     }
 
+    /** Display label for the current value of a camera control. */
+    fun controlLabel(control: CameraControl?): String {
+        if (control == null) return "—"
+        control.options.firstOrNull { it.raw == control.current }?.label?.let { return it }
+        if (control.current < 0) return "—"
+        return labelFor(control.key, control.current)
+    }
+
     private fun labelFor(key: String, raw: Int): String = when (key) {
         "aperture" -> formatAperture(raw)
         "shutter" -> formatShutter(raw)

@@ -90,9 +90,7 @@ fun FilterPreviewScreen(
     LaunchedEffect(Unit) {
         val all = CloudCatalog.loadCached(context).orEmpty()
         catalog = if (favoritesOnly) {
-            val prefs = context.getSharedPreferences("nikonlink.cloud", android.content.Context.MODE_PRIVATE)
-            val order = prefs.getString("favorite_order", "").orEmpty().split(",").filter { it.isNotBlank() }
-            order.mapNotNull { id -> all.firstOrNull { it.id == id } }
+            CloudCatalog.loadFavoriteOrder(context).mapNotNull { id -> all.firstOrNull { it.id == id } }
         } else {
             all.sortedByDescending { it.date }
         }

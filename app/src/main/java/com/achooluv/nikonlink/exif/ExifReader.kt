@@ -1,5 +1,7 @@
 package com.achooluv.nikonlink.exif
 
+import com.achooluv.nikonlink.ptp.Le
+
 /** What we can learn from a JPEG/NEF header without downloading the whole file. */
 data class ExifSummary(
     val lensModel: String? = null,
@@ -74,26 +76,12 @@ object ExifReader {
 
         fun u16(offset: Int): Int {
             if (offset + 2 > data.size) throw IndexOutOfBoundsException()
-            return if (little) {
-                (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
-            } else {
-                ((data[offset].toInt() and 0xFF) shl 8) or (data[offset + 1].toInt() and 0xFF)
-            }
+            return Le.u16(data, offset, little)
         }
 
         fun u32(offset: Int): Int {
             if (offset + 4 > data.size) throw IndexOutOfBoundsException()
-            return if (little) {
-                (data[offset].toInt() and 0xFF) or
-                    ((data[offset + 1].toInt() and 0xFF) shl 8) or
-                    ((data[offset + 2].toInt() and 0xFF) shl 16) or
-                    ((data[offset + 3].toInt() and 0xFF) shl 24)
-            } else {
-                ((data[offset].toInt() and 0xFF) shl 24) or
-                    ((data[offset + 1].toInt() and 0xFF) shl 16) or
-                    ((data[offset + 2].toInt() and 0xFF) shl 8) or
-                    (data[offset + 3].toInt() and 0xFF)
-            }
+            return Le.u32(data, offset, little)
         }
 
         fun rational(offset: Int): Double? {

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.achooluv.nikonlink.cloud.CloudCache
 import com.achooluv.nikonlink.cloud.CloudCatalog
 import com.achooluv.nikonlink.cloud.CloudRecipe
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class CloudSort(val label: String) { DATE("最新"), AUTHOR("作者"), NAME("名称"), FAVORITE("收藏") }
@@ -76,19 +77,13 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
     val covers = CloudUiCache.covers
     val favorites by CloudUiCache.favorites
     LaunchedEffect(Unit) {
-        val prefs = context.getSharedPreferences("nikonlink.cloud", android.content.Context.MODE_PRIVATE)
-        val stored = prefs.getString("favorite_order", "").orEmpty()
-        val order = if (stored.isBlank()) {
-            (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).toList()
-        } else stored.split(",").filter { it.isNotBlank() }
-        CloudUiCache.favorites.value = order
+        CloudUiCache.favorites.value = CloudCatalog.loadFavoriteOrder(context)
     }
     fun toggleFavorite(id: String) {
         val current = CloudUiCache.favorites.value
         val updated = if (id in current) current - id else listOf(id) + current
         CloudUiCache.favorites.value = updated
-        val prefs = context.getSharedPreferences("nikonlink.cloud", android.content.Context.MODE_PRIVATE)
-        prefs.edit().putString("favorite_order", updated.joinToString(",")).apply()
+        CloudCatalog.saveFavoriteOrder(context, updated)
     }
 
     LaunchedEffect(Unit) {
@@ -137,7 +132,7 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
                 Text("云创", color = Paper, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    if (loading) "正在获取滤镜目录…" else "${recipes.size} 个滤镜 · 直接套用滤镜，实时预览和下载",
+                    if (loading) "正在获取滤镜目录…" else "${recipes.size} 个官方滤镜 · 直接套用滤镜，实时预览和下载",
                     color = NikonLinkTheme.colors.dim,
                     fontSize = 12.sp,
                 )
@@ -226,14 +221,18 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
                     val cover by remember(recipe.id) { derivedStateOf { covers[recipe.id] } }
                     CloudRow(recipe, cover, favorite = recipe.id in favorites, onClick = { onTry(recipe) }, onFavorite = { toggleFavorite(recipe.id) })
                     LaunchedEffect(recipe.id, cover == null) {
-                        if (cover == null) {
-                            CloudCatalog.loadCover(context, recipe)?.let {
-                                covers[recipe.id] = it
+                        if (cover != null) return@LaunchedEffect
+                        repeat(3) {
+                            val loaded = CloudCatalog.loadCover(context, recipe)
+                            if (loaded != null) {
+                                covers[recipe.id] = loaded
                                 if (covers.size > 60) {
                                     val visibleIds = visible.mapTo(HashSet()) { r -> r.id }
                                     covers.keys.firstOrNull { key -> key !in visibleIds }?.let { key -> covers.remove(key) }
                                 }
+                                return@LaunchedEffect
                             }
+                            delay(1200)
                         }
                     }
                 }

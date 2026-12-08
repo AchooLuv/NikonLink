@@ -52,9 +52,8 @@ class SettingsStore(context: Context) {
     val selfTimerSeconds = MutableStateFlow(prefs.getInt(KEY_SELF_TIMER, 0))
 
     fun setSelfTimerSeconds(seconds: Int) {
-        val safe = seconds.coerceIn(0, 30)
-        selfTimerSeconds.value = safe
-        prefs.edit().putInt(KEY_SELF_TIMER, safe).apply()
+        selfTimerSeconds.value = seconds
+        prefs.edit().putInt(KEY_SELF_TIMER, seconds).apply()
     }
 
     val mode = MutableStateFlow(ConnectMode.from(prefs.getString(KEY_MODE, null)))
@@ -65,9 +64,8 @@ class SettingsStore(context: Context) {
     }
 
     fun setKeepAliveSeconds(seconds: Int) {
-        val safe = seconds.coerceIn(5, 120)
-        keepAliveSeconds.value = safe
-        prefs.edit().putInt(KEY_KEEPALIVE_SECONDS, safe).apply()
+        keepAliveSeconds.value = seconds
+        prefs.edit().putInt(KEY_KEEPALIVE_SECONDS, seconds).apply()
     }
 
     var lastSsid: String
