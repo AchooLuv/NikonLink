@@ -432,10 +432,10 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
     val busy = state is ConnState.Connecting || state is ConnState.Reconnecting
     val failed = state is ConnState.Error
 
-    // While connected: inner water ripples converge continuously, and the ring
-    // itself beats like a heart (two quick pulses, then rest).
-    var flow = 1f
-    var beat = 0f
+    // Keep animation values as State and read them inside draw/graphicsLayer, so
+    // the emblem subtree does not recompose on every frame.
+    val flow: androidx.compose.runtime.State<Float>
+    val beat: androidx.compose.runtime.State<Float>
     if (connected) {
         val ripple = rememberInfiniteTransition(label = "ripple")
         flow = ripple.animateFloat(
@@ -443,7 +443,7 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(3000, easing = LinearEasing), RepeatMode.Restart),
             label = "focus",
-        ).value
+        )
         beat = ripple.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
@@ -460,14 +460,15 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
                 RepeatMode.Restart,
             ),
             label = "heartbeat",
-        ).value
+        )
+    } else {
+        flow = remember { mutableStateOf(0f) }
+        beat = remember { mutableStateOf(0f) }
     }
 
-    // Only animate while a connection is actually in flight: an infinite
-    // transition would keep invalidating this subtree (and redrawing the ring)
-    // every frame even on the idle screen.
-    var spin = 0f
-    var pulse = 0f
+    // Only animate while a connection is actually in flight.
+    val spin: androidx.compose.runtime.State<Float>
+    val pulse: androidx.compose.runtime.State<Float>
     if (busy) {
         val transition = rememberInfiniteTransition(label = "emblem")
         spin = transition.animateFloat(
@@ -475,13 +476,16 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
             targetValue = 360f,
             animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
             label = "spin",
-        ).value
+        )
         pulse = transition.animateFloat(
             initialValue = 0.10f,
             targetValue = 0.26f,
             animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Reverse),
             label = "pulse",
-        ).value
+        )
+    } else {
+        spin = remember { mutableStateOf(0f) }
+        pulse = remember { mutableStateOf(0f) }
     }
 
     val ringColor = when {
@@ -508,8 +512,8 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            ringColor.copy(alpha = if (busy) pulse else 0.30f + 0.34f * beat),
-                            ringColor.copy(alpha = if (busy) 0f else 0.10f + 0.10f * beat),
+                            ringColor.copy(alpha = if (busy) pulse.value else 0.30f + 0.34f * beat.value),
+                            ringColor.copy(alpha = if (busy) 0f else 0.10f + 0.10f * beat.value),
                             Color.Transparent,
                         ),
                         center = center,
@@ -532,7 +536,7 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
             when {
                 connected -> {
                     // Heartbeat: the yellow ring swells slightly on each beat.
-                    val scale = 1f + 0.03f * beat
+                    val scale = 1f + 0.03f * beat.value
                     val ringSize = (size.minDimension - stroke) * scale
                     val ringTopLeft = Offset((size.width - ringSize) / 2f, (size.height - ringSize) / 2f)
                     drawArc(
@@ -550,7 +554,7 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
                 busy -> {
                     drawArc(
                         color = NikonYellow,
-                        startAngle = spin - 90f,
+                        startAngle = spin.value - 90f,
                         sweepAngle = 110f,
                         useCenter = false,
                         topLeft = topLeft,
@@ -571,7 +575,7 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
         }
 
         Surface(
-            modifier = Modifier.size(150.dp).graphicsLayer { val s = 1f + 0.02f * beat; scaleX = s; scaleY = s },
+            modifier = Modifier.size(150.dp).graphicsLayer { val s = 1f + 0.02f * beat.value; scaleX = s; scaleY = s },
             shape = RoundedCornerShape(75.dp),
             color = InkRaised,
             border = BorderStroke(1.dp, NikonLinkTheme.colors.line),
@@ -583,7 +587,7 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
                     Canvas(Modifier.fillMaxSize()) {
                         val maxR = size.minDimension / 2f
                         for (i in 0..1) {
-                            val p = (flow + i * 0.5f) % 1f
+                            val p = (flow.value + i * 0.5f) % 1f
                             val eased = 1f - (1f - p) * (1f - p) // decelerating swell
                             val radius = maxR * eased * 0.92f
                             val alpha = 0.26f * (1f - eased)
@@ -601,7 +605,7 @@ private fun StatusEmblem(state: ConnState, onRemote: (() -> Unit)?) {
                             }
                         }
                         // Impact bloom right after the drop.
-                        val bloom = (1f - flow * 2.4f).coerceIn(0f, 1f)
+                        val bloom = (1f - flow.value * 2.4f).coerceIn(0f, 1f)
                         if (bloom > 0f) {
                             drawCircle(
                                 brush = Brush.radialGradient(

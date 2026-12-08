@@ -64,53 +64,56 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
     fun connect(host: String, port: Int = Ptp.PORT, connectTimeoutMs: Int = 12_000) {
         closeQuietly()
 
-        val command = newSocket()
-        command.connect(InetSocketAddress(host, port), connectTimeoutMs)
-        // Measured on a Z 50II: the body drops the connection when the first
-        // PTP/IP packet follows the TCP handshake immediately. A short pause
-        // makes Init_Command_Request reliably answered.
-        settleAfterConnect()
-        val ack = runCatching { initCommand(command) }.getOrElse { e ->
-            runCatching { command.close() }
-            throw PtpLinkException("Handshake failed: ${e.message}", e)
-        }
-
-        val event = newSocket()
-        event.connect(InetSocketAddress(host, port), connectTimeoutMs)
-        settleAfterConnect()
-        // A few bodies answer the command channel but never bind the event channel.
-        // Downloads still work in that case, so treat a failed event handshake as a
-        // degraded mode instead of a fatal error.
-        runCatching { event.soTimeout = 8_000 }
-        val eventReady = runCatching { initEvent(event, ack.connectionNumber) }
-            .onFailure { runCatching { event.close() } }
-            .isSuccess
-        if (eventReady) runCatching { event.soTimeout = 0 }
-
-        cmdSocket = command
-        cmdOut = command.getOutputStream()
-        cmdInput = LeInput(command.getInputStream())
-        evtSocket = if (eventReady) event else null
-        eventsAvailable = eventReady
-        closed = false
-        txnId = 0
-        sessionId = 0
-
-        if (eventReady) {
-            eventThread = Thread({ readEventLoop(event) }, "nikonlink-events").apply {
-                isDaemon = true
-                start()
-            }
-        }
-
+        var cmdLocal: Socket? = null
+        var evtLocal: Socket? = null
         try {
-            openSession(1)
-        } catch (e: PtpException) {
-            if (e.code != Ptp.RESP_SESSION_ALREADY_OPEN) {
-                closeQuietly()
-                throw e
+            val command = newSocket().also { cmdLocal = it }
+            command.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            settleAfterConnect()
+            val ack = runCatching { initCommand(command) }.getOrElse { e ->
+                runCatching { command.close() }
+                throw PtpLinkException("Handshake failed: ${e.message}", e)
             }
-            sessionId = 1
+
+            val event = newSocket().also { evtLocal = it }
+            event.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            settleAfterConnect()
+            runCatching { event.soTimeout = 8_000 }
+            val eventReady = runCatching { initEvent(event, ack.connectionNumber) }
+                .onFailure { runCatching { event.close() } }
+                .isSuccess
+            if (eventReady) runCatching { event.soTimeout = 0 }
+
+            cmdSocket = command
+            cmdOut = command.getOutputStream()
+            cmdInput = LeInput(command.getInputStream())
+            evtSocket = if (eventReady) event else null
+            eventsAvailable = eventReady
+            closed = false
+            txnId = 0
+            sessionId = 0
+
+            if (eventReady) {
+                eventThread = Thread({ readEventLoop(event) }, "nikonlink-events").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+
+            try {
+                openSession(1)
+            } catch (e: PtpException) {
+                if (e.code != Ptp.RESP_SESSION_ALREADY_OPEN) {
+                    closeQuietly()
+                    throw e
+                }
+                sessionId = 1
+            }
+        } catch (e: Exception) {
+            runCatching { cmdLocal?.close() }
+            runCatching { evtLocal?.close() }
+            closeQuietly()
+            throw e
         }
     }
 

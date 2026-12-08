@@ -52,10 +52,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.achooluv.nikonlink.Diagnostics
 import com.achooluv.nikonlink.cloud.CloudCatalog
 import com.achooluv.nikonlink.cloud.CloudRecipe
 import com.achooluv.nikonlink.cloud.RecipeFilter
 import kotlinx.coroutines.Dispatchers
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.provider.MediaStore
@@ -73,8 +76,10 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
         )
     }
     var photos by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    var photosLoaded by remember { mutableStateOf(false) }
     var params by remember { mutableStateOf(recipe.params) }
     var paramsReady by remember { mutableStateOf(params.isNotEmpty()) }
+    var paramsError by remember { mutableStateOf<String?>(null) }
     val filtered = remember { mutableStateMapOf<String, Bitmap>() }
     val originals = remember { mutableStateMapOf<String, Bitmap>() }
     var showOriginal by remember { mutableStateOf(false) }
@@ -85,9 +90,24 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
     LaunchedEffect(Unit) { if (!granted) permissionLauncher.launch(permission) }
     LaunchedEffect(Unit) {
         if (!paramsReady) {
-            params = runCatching { CloudCatalog.fetchParams(recipe.id) }.getOrDefault(emptyMap())
-            if (params.isNotEmpty()) CloudCatalog.updateParams(context, recipe, params)
-            paramsReady = true
+            try {
+                val fetched = CloudCatalog.fetchParams(recipe.id)
+                if (fetched.isEmpty()) {
+                    paramsError = "这个滤镜没有可用的参数"
+                } else {
+                    params = fetched
+                    paramsReady = true
+                    try {
+                        CloudCatalog.updateParams(context, recipe, fetched)
+                    } catch (e: Exception) {
+                        Diagnostics.log("滤镜参数缓存写入失败：${e.message}")
+                    }
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                paramsError = "滤镜参数加载失败，请检查网络后重试"
+            }
         }
     }
     LaunchedEffect(granted) {
@@ -118,20 +138,23 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
             }
             list
         }
+        photosLoaded = true
     }
     LaunchedEffect(pagerState.currentPage, photos, paramsReady) {
         if (photos.isEmpty() || !paramsReady) return@LaunchedEffect
-        for (index in (pagerState.currentPage - 2)..(pagerState.currentPage + 2)) {
+        for (index in (pagerState.currentPage - 1)..(pagerState.currentPage + 1)) {
             if (index !in photos.indices) continue
             val key = photos[index].toString()
             if (filtered.containsKey(key)) continue
+            coroutineContext.ensureActive()
             val bitmap = RecipeFilter.decode(context, photos[index], 1440) ?: continue
+            coroutineContext.ensureActive()
             val result = withContext(Dispatchers.Default) { RecipeFilter.apply(bitmap, params) }
             originals[key] = bitmap
             filtered[key] = result
         }
         // Keep only the pages around the current one so bitmaps cannot pile up.
-        val keep = ((pagerState.currentPage - 3)..(pagerState.currentPage + 3))
+        val keep = ((pagerState.currentPage - 2)..(pagerState.currentPage + 2))
             .mapNotNull { photos.getOrNull(it)?.toString() }.toSet()
         filtered.keys.filter { it !in keep }.forEach { filtered.remove(it); originals.remove(it) }
     }
@@ -170,7 +193,16 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
                         ),
                     ) { Text("允许访问") }
                 }
-                photos.isEmpty() -> CircularProgressIndicator(color = NikonYellow)
+                paramsError != null -> Text(
+                    paramsError!!, color = PaperDim, fontSize = 13.sp,
+                    modifier = Modifier.padding(24.dp), textAlign = TextAlign.Center,
+                )
+                !photosLoaded -> CircularProgressIndicator(color = NikonYellow)
+                photos.isEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("相册里没有可用于试色的照片", color = Paper, fontSize = 13.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text("需要 500px 以上、宽高比不超过 2:1 的图片", color = PaperDim, fontSize = 11.sp)
+                }
                 else -> HorizontalPager(
                     state = pagerState,
                     contentPadding = PaddingValues(horizontal = 26.dp),
@@ -178,18 +210,21 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
                     modifier = Modifier.fillMaxSize(),
                 ) { page ->
                     val key = photos[page].toString()
-                    val offset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).let { kotlin.math.abs(it) }
                     BoxWithConstraints(
                         Modifier
                             .fillMaxSize()
                             .padding(top = 2.dp, bottom = 6.dp)
                             .graphicsLayer {
+                                val offset = kotlin.math.abs(
+                                    (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction,
+                                )
                                 val s = 1f - 0.05f * offset.coerceAtMost(1f)
                                 scaleX = s; scaleY = s
                             },
                     ) {
                         val shown = if (showOriginal && page == pagerState.currentPage) originals[key] else filtered[key]
                         if (shown != null) {
+                            val imageBitmap = remember(shown) { shown.asImageBitmap() }
                             val aspect = shown.width.toFloat() / shown.height
                             var cardW = maxWidth
                             var cardH = cardW / aspect
@@ -202,7 +237,7 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
                                     .background(InkCard),
                             ) {
                                 Image(
-                                    bitmap = shown.asImageBitmap(),
+                                    bitmap = imageBitmap,
                                     contentDescription = null,
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize(),
@@ -235,17 +270,28 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
                 ) { Text("按住对比原图", color = PaperDim, fontSize = 12.sp) }
                 androidx.compose.material3.Button(
                     onClick = {
-                        val key = photos.getOrNull(pagerState.currentPage)?.toString() ?: return@Button
-                        val bitmap = filtered[key] ?: return@Button
+                        val uri = photos.getOrNull(pagerState.currentPage) ?: return@Button
+                        val preview = filtered[uri.toString()]
+                        if (preview == null) {
+                            Toast.makeText(context, "预览还没准备好，请稍候", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         saving = true
                         scope.launch {
-                            val name = "NikonLink_" + recipe.cameraName.ifBlank { recipe.id } + "_" + System.currentTimeMillis() + ".jpg"
-                            val ok = RecipeFilter.saveToGallery(context, bitmap, name)
-                            saving = false
-                            Toast.makeText(context, if (ok) "已保存到相册" else "保存失败", Toast.LENGTH_LONG).show()
+                            try {
+                                val full = withContext(Dispatchers.IO) { RecipeFilter.decode(context, uri, 6000) } ?: preview
+                                val output = withContext(Dispatchers.Default) { RecipeFilter.apply(full, params) }
+                                val name = "NikonLink_" + recipe.cameraName.ifBlank { recipe.id } + "_" + System.currentTimeMillis() + ".jpg"
+                                val ok = RecipeFilter.saveToGallery(context, output, name)
+                                if (output !== preview) output.recycle()
+                                if (full !== preview && full !== output) full.recycle()
+                                Toast.makeText(context, if (ok) "已保存到相册" else "保存失败", Toast.LENGTH_LONG).show()
+                            } finally {
+                                saving = false
+                            }
                         }
                     },
-                    enabled = !saving,
+                    enabled = !saving && paramsReady && paramsError == null,
                     modifier = Modifier.height(46.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(

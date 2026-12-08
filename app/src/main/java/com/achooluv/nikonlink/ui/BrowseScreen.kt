@@ -88,6 +88,10 @@ private enum class LibraryFilter(val label: String) {
  * byte cache and are decoded again on demand, so scrolling a 5000-shot card
  * cannot balloon into hundreds of megabytes of bitmaps.
  */
+private object BrowseThumbCache {
+    val store = ThumbStore()
+}
+
 private class ThumbStore(private val maxBytes: Long = 32L * 1024 * 1024) {
     /**
      * One snapshot state per handle: a freshly decoded bitmap only invalidates the
@@ -110,7 +114,7 @@ private class ThumbStore(private val maxBytes: Long = 32L * 1024 * 1024) {
     }
 
     fun markEmpty(handle: Int) {
-        state(handle).value = null
+        states.remove(handle)?.value = null
         order.remove(handle)?.let { used -= it }
     }
 
@@ -119,7 +123,7 @@ private class ThumbStore(private val maxBytes: Long = 32L * 1024 * 1024) {
         while (used > maxBytes && order.size > 1 && iterator.hasNext()) {
             val oldest = iterator.next()
             used -= oldest.value
-            states[oldest.key]?.value = null
+            states.remove(oldest.key)?.value = null
             iterator.remove()
         }
     }
@@ -168,7 +172,7 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
     var selection by remember { mutableStateOf(setOf<String>()) }
     var pendingDelete by remember { mutableStateOf<List<CameraFile>?>(null) }
-    val thumbs = remember { ThumbStore() }
+    val thumbs = BrowseThumbCache.store
 
     val connected = state is ConnState.Connected
     // Grouping is independent of download state; rebuilding it on every finished

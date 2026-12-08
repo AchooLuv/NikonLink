@@ -81,6 +81,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.achooluv.nikonlink.NikonLinkRepository
 import kotlinx.coroutines.Dispatchers
@@ -99,14 +102,11 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
     val identity by repo.identity.collectAsStateWithLifecycle()
     val capture by repo.captureState.collectAsStateWithLifecycle()
     val note by repo.captureNote.collectAsStateWithLifecycle()
-    val shot by repo.lastShot.collectAsStateWithLifecycle()
     val info by repo.remoteInfo.collectAsStateWithLifecycle()
-    val previewBytes by repo.preview.collectAsStateWithLifecycle()
     val liveState by repo.liveView.collectAsStateWithLifecycle()
     val selfTimer by repo.settings.selfTimerSeconds.collectAsStateWithLifecycle()
     val gridLines by repo.settings.gridLines.collectAsStateWithLifecycle()
     val peaking by repo.settings.focusPeaking.collectAsStateWithLifecycle()
-    val lvQuality by repo.settings.liveViewQuality.collectAsStateWithLifecycle()
     val intervalState by repo.interval.collectAsStateWithLifecycle()
     val showGrid by repo.settings.showGrid.collectAsStateWithLifecycle()
     val showPeaking by repo.settings.showPeaking.collectAsStateWithLifecycle()
@@ -126,9 +126,21 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
     var focusMark by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
 
     BackHandler { onClose() }
-    LaunchedEffect(Unit) { repo.beginRemote() }
-    DisposableEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> repo.beginRemote()
+                Lifecycle.Event.ON_STOP -> repo.endRemote()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            repo.beginRemote()
+        }
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             repo.endRemote()
             repo.resetCaptureState()
         }
@@ -146,35 +158,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
         label = "afScale",
     )
     val busy = capture == NikonLinkRepository.CaptureState.Busy
-    val wbControl = controls.find { it.key == "wb" }
-    val driveControl = controls.find { it.key == "drive" }
-    val useStill = previewBytes == null
-    val frame by produceState<ImageBitmap?>(initialValue = null, shot, useStill) {
-        value = if (!useStill) null else shot?.let { bytes ->
-            withContext(Dispatchers.Default) { runCatching { decodeSampled(bytes, 1400)?.asImageBitmap() }.getOrNull() }
-        }
-    }
-    val liveFrame by produceState<ImageBitmap?>(initialValue = null, previewBytes) {
-        value = previewBytes?.let { bytes ->
-            withContext(Dispatchers.Default) { runCatching { decodeSampled(bytes, 1200)?.asImageBitmap() }.getOrNull() }
-        }
-    }
-    val peakingFrame by produceState<ImageBitmap?>(initialValue = null, liveFrame, peaking) {
-        // Reuse the decoded live frame instead of decoding the JPEG a second time.
-        if (!peaking) {
-            value = null
-        } else {
-            val now = System.currentTimeMillis()
-            val src = liveFrame
-            if (src != null && now - lastPeakingAt >= 120) {
-                lastPeakingAt = now
-                value = withContext(Dispatchers.Default) {
-                    runCatching { renderPeaking(src.asAndroidBitmap())?.asImageBitmap() }.getOrNull()
-                }
-            }
-        }
-    }
-
     Column(
         Modifier
             .fillMaxSize()
@@ -228,76 +211,19 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(3f / 2f)
                 .clip(RoundedCornerShape(16.dp))
-                .background(InkRaised)
-                .pointerInput(Unit) {
-                    detectTapGestures { offset ->
-                        if (size.width > 0 && size.height > 0 && liveFrame != null) {
-                            focusMark = offset
-                            repo.focusAt(offset.x / size.width, offset.y / size.height)
-                        }
-                    }
-                },
+                .background(InkRaised),
             contentAlignment = Alignment.Center,
         ) {
-            val live = liveFrame
-            val still = frame
-            when {
-                live != null -> Image(
-                    bitmap = live,
-                    contentDescription = "实时取景",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                still != null -> Image(
-                    bitmap = still,
-                    contentDescription = "刚拍摄的照片",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        Icons.Rounded.PhotoCamera,
-                        contentDescription = null,
-                        tint = PaperDim,
-                        modifier = Modifier.size(40.dp),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        when (liveState) {
-                            NikonLinkRepository.LiveViewState.Starting -> "正在启动取景…"
-                            NikonLinkRepository.LiveViewState.Failed -> "未收到取景画面"
-                            else -> "等待取景"
-                        },
-                        color = Paper,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        if (liveState == NikonLinkRepository.LiveViewState.Failed) {
-                            "可点右上角「机型支持」查看支持列表"
-                        } else {
-                            "相机就绪后自动显示"
-                        },
-                        color = NikonLinkTheme.colors.dim,
-                        fontSize = 11.sp,
-                    )
-                }
-            }
-
-            if (gridLines) {
-                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 1.dp.toPx()
-                    val color = Color(0x66FFFFFF)
-                    for (i in 1..2) {
-                        val x = size.width * i / 3f
-                        val y = size.height * i / 3f
-                        drawLine(color, androidx.compose.ui.geometry.Offset(x, 0f),
-                            androidx.compose.ui.geometry.Offset(x, size.height), stroke)
-                        drawLine(color, androidx.compose.ui.geometry.Offset(0f, y),
-                            androidx.compose.ui.geometry.Offset(size.width, y), stroke)
-                    }
-                }
-            }
+            LiveViewport(
+                repo = repo,
+                liveState = liveState,
+                gridLines = gridLines,
+                peaking = peaking,
+                onFocus = { offset, width, height ->
+                    focusMark = offset
+                    repo.focusAt(offset.x / width, offset.y / height)
+                },
+            )
             val mark = focusMark
             if (mark != null) {
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
@@ -311,17 +237,6 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     )
                 }
             }
-            val peakOverlay = peakingFrame
-            if (peakOverlay != null) {
-                Image(
-                    bitmap = peakOverlay,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.8f,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
             val modeControl = controls.find { it.key == "mode" }
             Box(
                 Modifier
@@ -910,6 +825,119 @@ private fun controlLabel(control: NikonLinkRepository.CameraControl?): String {
 
 
 /** Sobel edge highlight at low resolution, drawn over the preview for focus peaking. */
+@Composable
+private fun LiveViewport(
+    repo: NikonLinkRepository,
+    liveState: NikonLinkRepository.LiveViewState,
+    gridLines: Boolean,
+    peaking: Boolean,
+    onFocus: (androidx.compose.ui.geometry.Offset, Int, Int) -> Unit,
+) {
+    val previewBytes by repo.preview.collectAsStateWithLifecycle()
+    val shot by repo.lastShot.collectAsStateWithLifecycle()
+    val useStill = previewBytes == null
+    val frame by produceState<ImageBitmap?>(initialValue = null, shot, useStill) {
+        value = if (!useStill) null else shot?.let { bytes ->
+            withContext(Dispatchers.Default) { runCatching { decodeSampled(bytes, 1400)?.asImageBitmap() }.getOrNull() }
+        }
+    }
+    val liveFrame by produceState<ImageBitmap?>(initialValue = null, previewBytes) {
+        value = previewBytes?.let { bytes ->
+            withContext(Dispatchers.Default) { runCatching { decodeSampled(bytes, 1200)?.asImageBitmap() }.getOrNull() }
+        }
+    }
+    val peakingFrame by produceState<ImageBitmap?>(initialValue = null, liveFrame, peaking) {
+        if (!peaking) {
+            value = null
+        } else {
+            val now = System.currentTimeMillis()
+            val src = liveFrame
+            if (src != null && now - lastPeakingAt >= 120) {
+                lastPeakingAt = now
+                value = withContext(Dispatchers.Default) {
+                    runCatching { renderPeaking(src.asAndroidBitmap())?.asImageBitmap() }.getOrNull()
+                }
+            }
+        }
+    }
+    Box(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            detectTapGestures { offset ->
+                if (liveFrame != null) onFocus(offset, size.width, size.height)
+            }
+        },
+    ) {
+        val live = liveFrame
+        val still = frame
+        when {
+            live != null -> Image(
+                bitmap = live,
+                contentDescription = "实时取景",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            still != null -> Image(
+                bitmap = still,
+                contentDescription = "拍摄的照片",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    Icons.Rounded.PhotoCamera,
+                    contentDescription = null,
+                    tint = PaperDim,
+                    modifier = Modifier.size(40.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    when (liveState) {
+                        NikonLinkRepository.LiveViewState.Starting -> "正在获取取景画面"
+                        NikonLinkRepository.LiveViewState.Failed -> "未收到取景画面"
+                        else -> "等待取景"
+                    },
+                    color = Paper,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    if (liveState == NikonLinkRepository.LiveViewState.Failed) {
+                        "可点右上角「机型支持」查看支持列表"
+                    } else {
+                        "相机数据会自动显示"
+                    },
+                    color = NikonLinkTheme.colors.dim,
+                    fontSize = 11.sp,
+                )
+            }
+        }
+        if (gridLines) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val stroke = 1.dp.toPx()
+                val color = Color(0x66FFFFFF)
+                for (i in 1..2) {
+                    val x = size.width * i / 3f
+                    val y = size.height * i / 3f
+                    drawLine(color, androidx.compose.ui.geometry.Offset(x, 0f),
+                        androidx.compose.ui.geometry.Offset(x, size.height), stroke)
+                    drawLine(color, androidx.compose.ui.geometry.Offset(0f, y),
+                        androidx.compose.ui.geometry.Offset(size.width, y), stroke)
+                }
+            }
+        }
+        val peakOverlay = peakingFrame
+        if (peakOverlay != null) {
+            Image(
+                bitmap = peakOverlay,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.8f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
 private fun renderPeaking(source: android.graphics.Bitmap): android.graphics.Bitmap? {
     if (source.width <= 0 || source.height <= 0) return null
     val scale = 400f / source.width

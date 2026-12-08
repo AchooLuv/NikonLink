@@ -104,6 +104,9 @@ class Downloader(
 
             var fileBytes = offset
             var message: String? = null
+            speed = 0L
+            lastTick = System.currentTimeMillis()
+            lastBytes = fileBytes
 
             fun emit() {
                 onProgress(
@@ -200,7 +203,6 @@ class Downloader(
                 lastUri = publish(file, part).toString()
                 part.delete()
                 settings.markImported(file.handle, file.size)
-                settings.flushImports()
                 doneCount++
                 Diagnostics.log("完成 ${file.name} → 相册")
                 emit()

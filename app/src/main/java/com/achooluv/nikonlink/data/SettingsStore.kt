@@ -205,8 +205,20 @@ class SettingsStore(context: Context) {
         keepAlive.value = true
         showRawThumbnails.value = true
         pairJpeg.value = true
+        favoritesOnly.value = false
         chunkSize.value = DEFAULT_CHUNK
         keepAliveSeconds.value = 15
+        selfTimerSeconds.value = 0
+        liveViewQuality.value = 0
+        focusPeaking.value = false
+        gridLines.value = false
+        showGrid.value = false
+        showPeaking.value = false
+        showWb.value = false
+        showDrive.value = false
+        showInterval.value = false
+        showTimer.value = false
+        deleteLocalCopies.value = false
         mode.value = ConnectMode.AP
     }
 

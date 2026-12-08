@@ -7,14 +7,17 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
+import kotlin.coroutines.coroutineContext
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.net.HttpURLConnection
 import java.net.URL
@@ -43,6 +46,7 @@ class UpdateManager private constructor(private val app: Context) {
 
     private var downloadJob: Job? = null
     private val checking = AtomicBoolean(false)
+    private val quietChecked = AtomicBoolean(false)
 
     /** Guards against re-opening the system installer every time Settings recomposes. */
     @Volatile
@@ -50,11 +54,14 @@ class UpdateManager private constructor(private val app: Context) {
 
     /** Checks once per app session; a manual tap forces a fresh request. */
     fun check(currentVersion: String, force: Boolean = false) {
-        if (!force) {
+        if (force) {
+            quietChecked.set(true)
+        } else {
             when (_state.value) {
                 is State.Available, is State.Downloading, is State.Ready, is State.NeedsPermission -> return
                 else -> Unit
             }
+            if (!quietChecked.compareAndSet(false, true)) return
         }
         if (!checking.compareAndSet(false, true)) return
         scope.launch {
@@ -79,15 +86,23 @@ class UpdateManager private constructor(private val app: Context) {
             return
         }
         downloadJob = scope.launch {
-            _state.value = State.Downloading(info, 0)
             val target = File(updateDir(app), "nikonlink-${info.versionName}.apk")
+            _state.value = State.Downloading(info, 0)
             pruneOtherApks(target)
-            val ok = runCatching { fetch(info, target) }
-                .onFailure { _state.value = State.Failed(info, human(it)) }
-                .isSuccess
+            val ok = try {
+                fetch(info, target)
+                coroutineContext.ensureActive()
+                true
+            } catch (cancel: CancellationException) {
+                target.delete()
+                throw cancel
+            } catch (e: Exception) {
+                _state.value = State.Failed(info, human(e))
+                false
+            }
             if (!ok) return@launch
             if (info.sha256 != null && !sha256(target).equals(info.sha256, ignoreCase = true)) {
-                runCatching { target.delete() }
+                target.delete()
                 _state.value = State.Failed(info, "安装包校验失败，请重试")
                 return@launch
             }
@@ -108,7 +123,6 @@ class UpdateManager private constructor(private val app: Context) {
 
     fun cancelDownload() {
         downloadJob?.cancel()
-        downloadJob = null
         val info = (_state.value as? State.Downloading)?.info
         _state.value = if (info != null) State.Available(info) else State.Idle
     }
@@ -147,7 +161,7 @@ class UpdateManager private constructor(private val app: Context) {
         }
     }
 
-    private fun fetch(info: UpdateInfo, target: File) {
+    private suspend fun fetch(info: UpdateInfo, target: File) {
         target.parentFile?.mkdirs()
         if (target.exists()) target.delete()
         val conn = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
@@ -165,6 +179,7 @@ class UpdateManager private constructor(private val app: Context) {
                     var written = 0L
                     var lastEmit = 0L
                     while (true) {
+                        coroutineContext.ensureActive()
                         val n = input.read(buffer)
                         if (n < 0) break
                         out.write(buffer, 0, n)

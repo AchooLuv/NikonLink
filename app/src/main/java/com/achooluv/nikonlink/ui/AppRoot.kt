@@ -9,6 +9,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,7 +36,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -51,6 +57,10 @@ fun AppRoot(repo: NikonLinkRepository) {
     var showRemote by rememberSaveable { mutableStateOf(false) }
     var tryOnRecipe by remember { mutableStateOf<com.achooluv.nikonlink.cloud.CloudRecipe?>(null) }
     var filterImage by remember { mutableStateOf<android.net.Uri?>(null) }
+    var lastFilterImage by remember { mutableStateOf<android.net.Uri?>(null) }
+    var lastTryOn by remember { mutableStateOf<com.achooluv.nikonlink.cloud.CloudRecipe?>(null) }
+    LaunchedEffect(filterImage) { if (filterImage != null) lastFilterImage = filterImage }
+    LaunchedEffect(tryOnRecipe) { if (tryOnRecipe != null) lastTryOn = tryOnRecipe }
     val favoritesOnly by repo.settings.favoritesOnly.collectAsStateWithLifecycle()
 
     // Back / gesture navigation closes the tutorial first; only a second back
@@ -63,18 +73,20 @@ fun AppRoot(repo: NikonLinkRepository) {
 
     // Keep the screen awake while bytes are moving or while the remote shutter is
     // open; release it as soon as both are done so the phone can sleep again.
-    val progress by repo.progress.collectAsStateWithLifecycle()
+    val transferring by repo.progress.map { it.active }.distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = false)
     val connectMode by repo.settings.mode.collectAsStateWithLifecycle()
     val activity = LocalContext.current as? Activity
-    LaunchedEffect(progress.active, showRemote) {
+    LaunchedEffect(transferring, showRemote) {
         val window = activity?.window ?: return@LaunchedEffect
-        if (progress.active || showRemote) {
+        if (transferring || showRemote) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
+    val tabStates = rememberSaveableStateHolder()
     val tabs = listOf(
         Tab("连接") { Icon(Icons.Rounded.Link, contentDescription = null) },
         Tab("浏览") { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
@@ -110,15 +122,17 @@ fun AppRoot(repo: NikonLinkRepository) {
             },
         ) { inner ->
             Box(Modifier.fillMaxSize().padding(inner).statusBarsPadding()) {
-                when (tabIndex) {
-                    0 -> ConnectScreen(
-                        repo = repo,
-                        onTutorial = { showTutorial = true },
-                                onRemote = { showRemote = true },
-                    )
-                    1 -> BrowseScreen(repo, onFilterImage = { filterImage = it })
-                    2 -> CloudScreen(onTry = { tryOnRecipe = it })
-                    else -> SettingsScreen(repo)
+                tabStates.SaveableStateProvider(tabIndex) {
+                    when (tabIndex) {
+                        0 -> ConnectScreen(
+                            repo = repo,
+                            onTutorial = { showTutorial = true },
+                            onRemote = { showRemote = true },
+                        )
+                        1 -> BrowseScreen(repo, onFilterImage = { filterImage = it })
+                        2 -> CloudScreen(onTry = { tryOnRecipe = it })
+                        else -> SettingsScreen(repo)
+                    }
                 }
             }
         }
@@ -142,8 +156,10 @@ fun AppRoot(repo: NikonLinkRepository) {
             enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { height -> height / 14 },
             exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { height -> height / 14 },
         ) {
-            filterImage?.let { uri ->
-                FilterPreviewScreen(uri, favoritesOnly, onClose = { filterImage = null })
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
+                lastFilterImage?.let { uri ->
+                    FilterPreviewScreen(uri, favoritesOnly, onClose = { filterImage = null })
+                }
             }
         }
 
@@ -152,7 +168,9 @@ fun AppRoot(repo: NikonLinkRepository) {
             enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { height -> height / 14 },
             exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { height -> height / 14 },
         ) {
-            tryOnRecipe?.let { recipe -> TryOnScreen(recipe = recipe, onClose = { tryOnRecipe = null }) }
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
+                lastTryOn?.let { recipe -> TryOnScreen(recipe = recipe, onClose = { tryOnRecipe = null }) }
+            }
         }
 
         AnimatedVisibility(
@@ -160,7 +178,9 @@ fun AppRoot(repo: NikonLinkRepository) {
             enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { height -> height / 14 },
             exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { height -> height / 14 },
         ) {
-            RemoteCaptureScreen(repo = repo, onClose = { showRemote = false })
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
+                RemoteCaptureScreen(repo = repo, onClose = { showRemote = false })
+            }
         }
     }
 }

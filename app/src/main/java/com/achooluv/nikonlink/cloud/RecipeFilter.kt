@@ -49,28 +49,29 @@ object RecipeFilter {
         }
         val w = out.width
         val h = out.height
-        val pixels = IntArray(w * h)
-        out.getPixels(pixels, 0, w, 0, 0, w, h)
-        for (index in pixels.indices) {
-            val c = pixels[index]
-            val r = lut[(c shr 16) and 0xFF]
-            val g = lut[(c shr 8) and 0xFF]
-            val b = lut[c and 0xFF]
-            pixels[index] = (c and 0xFF000000.toInt()) or (r shl 16) or (g shl 8) or b
-        }
-
-        val sharpen = ((sharpening + clarity * 0.5f) / 100f).coerceIn(0f, 0.5f)
-        if (sharpen > 0.01f && w > 0 && h > 0) {
-            var prevRow = IntArray(w)
-            var curRow = IntArray(w)
-            var nextRow = IntArray(w)
-            val outRow = IntArray(w)
-            for (x in 0 until w) {
-                prevRow[x] = pixels[x]
-                curRow[x] = pixels[x]
-                nextRow[x] = pixels[(if (h > 1) w else 0) + x]
+        val lutRow = { row: IntArray ->
+            for (x in row.indices) {
+                val c = row[x]
+                val r = lut[(c shr 16) and 0xFF]
+                val g = lut[(c shr 8) and 0xFF]
+                val b = lut[c and 0xFF]
+                row[x] = (c and 0xFF000000.toInt()) or (r shl 16) or (g shl 8) or b
             }
-            for (y in 0 until h) {
+        }
+        fun loadRow(y: Int, row: IntArray) {
+            out.getPixels(row, 0, w, 0, y, w, 1)
+            lutRow(row)
+        }
+        var prev = IntArray(w)
+        var cur = IntArray(w)
+        var next = IntArray(w)
+        val outRow = IntArray(w)
+        loadRow(0, prev)
+        loadRow(0, cur)
+        loadRow(if (h > 1) 1 else 0, next)
+        val sharpen = ((sharpening + clarity * 0.5f) / 100f).coerceIn(0f, 0.5f)
+        for (y in 0 until h) {
+            if (sharpen > 0.01f) {
                 for (x in 0 until w) {
                     val x0 = if (x > 0) x - 1 else 0
                     val x1 = if (x < w - 1) x + 1 else w - 1
@@ -78,11 +79,11 @@ object RecipeFilter {
                     var gg = 0
                     var bb = 0
                     for (xx in x0..x1) {
-                        var c = prevRow[xx]; rr += (c shr 16) and 0xFF; gg += (c shr 8) and 0xFF; bb += c and 0xFF
-                        c = curRow[xx]; rr += (c shr 16) and 0xFF; gg += (c shr 8) and 0xFF; bb += c and 0xFF
-                        c = nextRow[xx]; rr += (c shr 16) and 0xFF; gg += (c shr 8) and 0xFF; bb += c and 0xFF
+                        var c = prev[xx]; rr += (c shr 16) and 0xFF; gg += (c shr 8) and 0xFF; bb += c and 0xFF
+                        c = cur[xx]; rr += (c shr 16) and 0xFF; gg += (c shr 8) and 0xFF; bb += c and 0xFF
+                        c = next[xx]; rr += (c shr 16) and 0xFF; gg += (c shr 8) and 0xFF; bb += c and 0xFF
                     }
-                    val c = curRow[x]
+                    val c = cur[x]
                     val r = (c shr 16) and 0xFF
                     val g = (c shr 8) and 0xFF
                     val b = c and 0xFF
@@ -92,18 +93,18 @@ object RecipeFilter {
                     val nb = (b + (b - bb.toFloat() / n) * sharpen).toInt().coerceIn(0, 255)
                     outRow[x] = (c and 0xFF000000.toInt()) or (nr shl 16) or (ng shl 8) or nb
                 }
-                System.arraycopy(outRow, 0, pixels, y * w, w)
-                if (y + 1 < h) {
-                    val swap = prevRow
-                    prevRow = curRow
-                    curRow = nextRow
-                    nextRow = swap
-                    val ny = (y + 2).coerceAtMost(h - 1)
-                    System.arraycopy(pixels, ny * w, nextRow, 0, w)
-                }
+            } else {
+                System.arraycopy(cur, 0, outRow, 0, w)
+            }
+            out.setPixels(outRow, 0, w, 0, y, w, 1)
+            if (y + 1 < h) {
+                val t = prev
+                loadRow((y + 2).coerceAtMost(h - 1), t)
+                prev = cur
+                cur = next
+                next = t
             }
         }
-        out.setPixels(pixels, 0, w, 0, 0, w, h)
         return out
     }
 

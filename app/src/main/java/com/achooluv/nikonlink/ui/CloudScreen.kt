@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,9 +76,7 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
     var sort by remember { mutableStateOf(CloudSort.DATE) }
     val covers = CloudUiCache.covers
     val favorites by CloudUiCache.favorites
-    var favoritesLoaded by remember { mutableStateOf(false) }
-    if (!favoritesLoaded) {
-        favoritesLoaded = true
+    LaunchedEffect(Unit) {
         val prefs = context.getSharedPreferences("nikonlink.cloud", android.content.Context.MODE_PRIVATE)
         val stored = prefs.getString("favorite_order", "").orEmpty()
         val order = if (stored.isBlank()) {
@@ -222,12 +221,16 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(visible, key = { it.id }) { recipe ->
-                    CloudRow(recipe, covers[recipe.id], favorite = recipe.id in favorites, onClick = { onTry(recipe) }, onFavorite = { toggleFavorite(recipe.id) })
-                    LaunchedEffect(recipe.id) {
-                        if (covers[recipe.id] == null) {
+                    val cover by remember(recipe.id) { derivedStateOf { covers[recipe.id] } }
+                    CloudRow(recipe, cover, favorite = recipe.id in favorites, onClick = { onTry(recipe) }, onFavorite = { toggleFavorite(recipe.id) })
+                    LaunchedEffect(recipe.id, cover == null) {
+                        if (cover == null) {
                             CloudCatalog.loadCover(context, recipe)?.let {
                                 covers[recipe.id] = it
-                                if (covers.size > 60) covers.keys.firstOrNull()?.let { key -> covers.remove(key) }
+                                if (covers.size > 60) {
+                                    val visibleIds = visible.mapTo(HashSet()) { r -> r.id }
+                                    covers.keys.firstOrNull { key -> key !in visibleIds }?.let { key -> covers.remove(key) }
+                                }
                             }
                         }
                     }

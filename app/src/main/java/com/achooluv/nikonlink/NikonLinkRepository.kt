@@ -24,10 +24,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -227,13 +230,17 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 liveViewPaused = true
                 var fresh: Int? = null
                 var triggered = false
+                // Snapshot before the release so the fallback can only return a new
+                // object; null means the body refused to enumerate and verification
+                // is impossible.
+                val before = snapshotHandles()
                 val attempts = listOf<Pair<String, () -> Unit>>(
                     "0x9207 存卡" to { client.capture(release = Ptp.NIKON_CAPTURE_NO_AF, destination = Ptp.NIKON_RELEASE_TO_CARD) },
                     "0x9207 存SDRAM" to { client.capture(release = Ptp.NIKON_CAPTURE_NO_AF, destination = Ptp.NIKON_RELEASE_TO_SDRAM) },
                     "0x90C0 拍SDRAM" to { client.captureSdram() },
                 )
                 for ((label, send) in attempts) {
-                    val (sent, handle) = shootAndWait(emptySet(), label, send)
+                    val (sent, handle) = shootAndWait(before, label, send)
                     if (sent) {
                         triggered = true
                         fresh = handle
@@ -412,6 +419,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
     private var liveViewJob: Job? = null
     private var paramJob: Job? = null
+    private var remoteStartJob: Job? = null
 
     /** A release holds the command channel; frames resume right after it. */
     @Volatile
@@ -498,12 +506,13 @@ class NikonLinkRepository private constructor(private val app: Application) {
             _remote.value = RemoteState.Failed
             return
         }
-        scope.launch {
-            _remote.value = RemoteState.Starting
-            _liveView.value = LiveViewState.Starting
-            val t0 = System.currentTimeMillis()
-            fun since() = "${System.currentTimeMillis() - t0}ms"
+        if (remoteStartJob?.isActive == true) return
+        remoteStartJob = scope.launch {
             try {
+                _remote.value = RemoteState.Starting
+                _liveView.value = LiveViewState.Starting
+                val t0 = System.currentTimeMillis()
+                fun since() = "${System.currentTimeMillis() - t0}ms"
                 // Startup must stay short: every transaction costs seconds on a weak
                 // link, so only the essential takeover steps are sequential here.
                 val appMode = runCatching { client.changeApplicationMode(1) }
@@ -526,6 +535,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     if (!ready) delay(150)
                 }
                 Diagnostics.log("0x90C8 ready=$ready @" + since() + ")")
+                // The page may have been closed while the takeover was in flight.
+                currentCoroutineContext().ensureActive()
 
                 // Hand control back to the page now; parameters catch up in the background.
                 _remote.value = RemoteState.Ready
@@ -535,21 +546,26 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     runCatching { refreshControls() }
                     runCatching { refreshRemoteInfo() }
                 }
+            } catch (cancel: CancellationException) {
+                throw cancel
             } catch (e: Exception) {
                 _remote.value = RemoteState.Failed
                 _liveView.value = LiveViewState.Failed
                 Diagnostics.log("遥控模式开启失败：${humanError(e)}")
+            } finally {
+                if (remoteStartJob == currentCoroutineContext()[Job]) remoteStartJob = null
             }
         }
     }
 
     fun endRemote() {
+        val start = remoteStartJob
+        remoteStartJob = null
+        start?.cancel()
         // Leaving the page must not keep firing an interval sequence or burst.
         stopInterval()
         stopBurst()
-        // Only undo what beginRemote actually started; on a plain capture page the
-        // camera was never taken over, so touching live view here would disturb it.
-        if (_remote.value == RemoteState.Idle) return
+        if (_remote.value == RemoteState.Idle && start == null) return
         liveViewJob?.cancel()
         liveViewJob = null
         paramJob?.cancel()
@@ -558,6 +574,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
         _liveView.value = LiveViewState.Idle
         _remoteInfo.value = null
         scope.launch {
+            start?.join()
             runCatching { client.stopLiveView() }
             runCatching { client.changeApplicationMode(0) }
             runCatching { client.returnToCamera() }
@@ -1015,24 +1032,26 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     /** All object handles on every storage (card and SDRAM); empty when the body refuses. */
-    private suspend fun snapshotHandles(): Set<Int> = withContext(Dispatchers.IO) {
-        runCatching {
+    private suspend fun snapshotHandles(): Set<Int>? = withContext(Dispatchers.IO) {
+        try {
             val out = HashSet<Int>()
             val storages = HashSet<Int>()
             client.storageIds().forEach { storages.add(it) }
             runCatching { client.vendorStorageIds().forEach { storages.add(it) } }
             for (storage in storages) {
-                runCatching { client.objectHandles(storage) }.getOrNull()?.forEach { out.add(it) }
+                client.objectHandles(storage).forEach { out.add(it) }
             }
             out
-        }.getOrDefault(emptySet())
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**
      * Fires one shutter release and then pulls events with 0x90C7 (modern Nikon
      * bodies queue ObjectAddedInSDRAM there). Returns the new handle or null.
      */
-    private suspend fun shootAndWait(before: Set<Int>, label: String, send: () -> Unit): Pair<Boolean, Int?> {
+    private suspend fun shootAndWait(before: Set<Int>?, label: String, send: () -> Unit): Pair<Boolean, Int?> {
         val latch = CompletableDeferred<Int?>()
         sdramLatch = latch
         try {
@@ -1051,13 +1070,12 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 val events = parseNikonEvents(raw)
                 val summary = events.joinToString(" ") { "0x${it.first.toString(16)}:${it.second}" }
                 Diagnostics.log("$label 0x90C7 事件 [$summary]")
-                val maxBefore = before.maxOrNull() ?: 0
-                val candidates = events.map { it.second }.filter { it > maxBefore }
-                candidates.maxOrNull()?.let { return true to it }
+                events.lastOrNull()?.second?.let { return true to it }
             }
         }
-        // Last resort: the shot may also show up in a normal storage.
-        val now = snapshotHandles()
+        // Last resort: the shot may also show up in a normal storage. Without a
+        // pre-release snapshot there is no way to prove which handle is new.
+        val now = before?.let { snapshotHandles() } ?: return true to null
         val fresh = now.filter { it !in before }.maxOrNull()
         if (fresh != null) Diagnostics.log("$label 句柄列表发现新对象 $fresh")
         return true to fresh
@@ -1213,6 +1231,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 _state.value = ConnState.Error(humanError(e))
                 Diagnostics.log("连接失败：${humanError(e)}")
                 ConnectionService.stop(app)
+                wifi.releaseLock()
+                runCatching { wifi.release() }
                 client.close()
             }
         }
@@ -1343,6 +1363,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
             return
         }
         if (_state.value is ConnState.Reconnecting) return
+        if (reconnectJob?.isActive == true) return
         paramJob?.cancel()
         paramJob = null
         liveViewJob?.cancel()
@@ -1428,6 +1449,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
         }
         _state.value = ConnState.Error("连接已断开：${humanError(cause)}")
         ConnectionService.stop(app)
+        wifi.releaseLock()
+        runCatching { wifi.release() }
     }
 
     /**
@@ -1458,13 +1481,19 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
 
     private var fillJob: Job? = null
+    private val libraryMutex = Mutex()
 
     fun refreshLibrary() {
         scope.launch {
             if (_state.value !is ConnState.Connected) return@launch
-            fillJob?.cancel()
+            fillJob?.cancelAndJoin()
+            fillJob = null
             _libraryBusy.value = true
             try {
+                if (_progress.value.active || _delete.value.active) {
+                    Diagnostics.log("库刷新跳过：传输/删除进行中")
+                    return@launch
+                }
                 val ids = client.storageIds()
                 val handles = ArrayList<Int>()
                 for (id in ids) {
@@ -1474,17 +1503,21 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     if (info?.description?.contains("SDRAM", ignoreCase = true) == true) continue
                     runCatching { client.objectHandles(id) }.onSuccess { handles += it.toList() }
                 }
-                allHandles = handles.distinct().sortedDescending()
-                loadedPages = 0
-                kindByHandle.clear()
-                reconcileBaseline()
-                // Build the first page before swapping, so the grid never goes blank.
-                val first = readSlice(0)
-                loadedPages = 1
-                _files.value = first
-                _hasMore.value = allHandles.size > PAGE_SIZE
-                Diagnostics.log("库刷新：相机文件 ${allHandles.size} 个，首批 ${first.size} 个")
-                if (!extrasLoaded && first.isNotEmpty()) {
+                val sorted = handles.distinct().sortedDescending()
+                libraryMutex.withLock {
+                    val first = readSlice(sorted, 0) ?: run {
+                        Diagnostics.log("库刷新跳过：传输/删除进行中")
+                        return@withLock
+                    }
+                    allHandles = sorted
+                    loadedPages = 1
+                    kindByHandle.clear()
+                    reconcileBaseline()
+                    _files.value = first
+                    _hasMore.value = sorted.size > PAGE_SIZE
+                    Diagnostics.log("库刷新：相机文件 ${sorted.size} 个，首批 ${first.size} 个")
+                }
+                if (!extrasLoaded && _files.value.isNotEmpty()) {
                     extrasLoaded = true
                     runCatching { loadExtras() }
                 }
@@ -1495,8 +1528,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
             } finally {
                 _libraryBusy.value = false
             }
-            // Pages load on demand: filling hundreds of objectInfo calls blocks the
-            // single PTP channel and makes downloads/deletes feel frozen.
         }
     }
 
@@ -1513,12 +1544,13 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
 
-    private suspend fun readSlice(start: Int): List<CameraFile> {
-        if (start >= allHandles.size) return emptyList()
-        val slice = allHandles.subList(start, minOf(start + PAGE_SIZE, allHandles.size))
+    private suspend fun readSlice(handles: List<Int>, start: Int): List<CameraFile>? {
+        if (start >= handles.size) return emptyList()
+        if (_progress.value.active || _delete.value.active) return null
+        val slice = handles.subList(start, minOf(start + PAGE_SIZE, handles.size))
         val loaded = ArrayList<CameraFile>(slice.size)
         for (handle in slice) {
-            if (_progress.value.active || _delete.value.active) break
+            if (_progress.value.active || _delete.value.active) return null
             val info = runCatching { client.objectInfo(handle) }.getOrNull() ?: continue
             if (info.isFolder) continue
             val file = CameraFile.from(info, handle)
@@ -1538,19 +1570,19 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     delay(400)
                     continue
                 }
-                runCatching { loadPage() }
+                loadPage()
                 delay(120)
             }
         }
     }
 
-    private suspend fun loadPage() {
+    private suspend fun loadPage() = libraryMutex.withLock {
         val start = loadedPages * PAGE_SIZE
-        val loaded = readSlice(start)
         if (start >= allHandles.size) {
             _hasMore.value = false
-            return
+            return@withLock
         }
+        val loaded = readSlice(allHandles, start) ?: return@withLock
         loadedPages++
         _files.value = _files.value + loaded
         _hasMore.value = loadedPages * PAGE_SIZE < allHandles.size
@@ -1658,11 +1690,14 @@ class NikonLinkRepository private constructor(private val app: Application) {
         }
     }
 
-    private val videoPosterCache = HashMap<String, ByteArray>()
+    private val videoPosterLock = Any()
+    private val videoPosterCache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>): Boolean = size > 32
+    }
 
     /** Poster frame for an already-imported movie, used when the body has no thumb. */
     suspend fun videoPoster(name: String): ByteArray? = withContext(Dispatchers.IO) {
-        videoPosterCache[name]?.let { return@withContext it }
+        synchronized(videoPosterLock) { videoPosterCache[name] }?.let { return@withContext it }
         val uri = findVideoUri(name) ?: return@withContext null
         val bytes = runCatching {
             val retriever = android.media.MediaMetadataRetriever()
@@ -1670,15 +1705,19 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 retriever.setDataSource(app, uri)
                 val frame = retriever.getFrameAtTime(1_000_000) ?: retriever.getFrameAtTime(0)
                     ?: return@runCatching null
-                java.io.ByteArrayOutputStream().use { out ->
-                    frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
-                    out.toByteArray()
+                try {
+                    java.io.ByteArrayOutputStream().use { out ->
+                        frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                        out.toByteArray()
+                    }
+                } finally {
+                    frame.recycle()
                 }
             } finally {
                 retriever.release()
             }
         }.getOrNull()
-        if (bytes != null) videoPosterCache[name] = bytes
+        if (bytes != null) synchronized(videoPosterLock) { videoPosterCache[name] = bytes }
         bytes
     }
 
@@ -1893,20 +1932,23 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     ids.flatMap { id -> client.objectHandles(id).toList() }.toSet()
                 }.getOrNull()
                 val stillThere = remaining?.let { left -> files.count { it.handle in left } } ?: 0
-                val deletedHandles = files.filter { f -> remaining == null || f.handle !in remaining }.map { it.handle }.toSet()
+                val deletedHandles = remaining?.let { left ->
+                    files.filter { f -> f.handle !in left }.map { it.handle }.toSet()
+                } ?: emptySet()
                 if (deletedHandles.isNotEmpty()) {
                     // Drop them locally: a full library refresh costs a page of objectInfo calls.
                     _files.value = _files.value.filterNot { it.handle in deletedHandles }
                     allHandles = allHandles.filterNot { it in deletedHandles }
                     deletedHandles.forEach { kindByHandle.remove(it) }
                 }
-                if (_queueSupported.value) runCatching { refreshTransferQueue() }
-                runCatching { refreshIdentityStorage() }
+                if (_queueSupported.value) refreshTransferQueue()
+                refreshIdentityStorage()
                 _importsVersion.value++
                 Diagnostics.log("删除结束：成功 $done，失败 $failed，相机仍保留 $stillThere")
                 _delete.value = DeleteState(
                     active = false, done = done, total = files.size, failed = failed,
                     message = when {
+                        remaining == null -> "已执行删除，但未能核验结果"
                         stillThere > 0 -> "删除队列未完成，$stillThere 个仍在相机上"
                         failed > 0 -> "删除队列已完成，$failed 个失败"
                         else -> "删除队列已完成"

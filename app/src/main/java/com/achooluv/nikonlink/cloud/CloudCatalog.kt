@@ -98,8 +98,8 @@ object CloudCatalog {
             merged
         }
 
-    suspend fun updateParams(context: Context, recipe: CloudRecipe, params: Map<String, String>) {
-        val updated = CloudCache.recipes?.map { if (it.id == recipe.id) it.copy(params = params) else it } ?: return
+    suspend fun updateParams(context: Context, recipe: CloudRecipe, params: Map<String, String>) = withContext(Dispatchers.IO) {
+        val updated = CloudCache.recipes?.map { if (it.id == recipe.id) it.copy(params = params) else it } ?: return@withContext
         saveCache(context, updated)
     }
 

@@ -104,6 +104,7 @@ class CameraWifi(private val context: Context) {
                 if (this@CameraWifi.network === network) this@CameraWifi.network = null
             }
         }
+        callback?.let { old -> runCatching { cm.unregisterNetworkCallback(old) } }
         callback = cb
         runCatching { cm.requestNetwork(request, cb, timeoutMs.toInt()) }
             .onFailure { if (cont.isActive) cont.resumeWithException(it) }

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.achooluv.nikonlink.Diagnostics
 import com.achooluv.nikonlink.cloud.CloudCatalog
 import com.achooluv.nikonlink.cloud.CloudRecipe
 import com.achooluv.nikonlink.cloud.RecipeFilter
@@ -82,6 +83,7 @@ fun FilterPreviewScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
     var showOriginal by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var filterError by remember { mutableStateOf<String?>(null) }
     val rendered = remember { mutableStateMapOf<String, Bitmap>() }
     val paramsCache = remember { mutableStateMapOf<String, Map<String, String>>() }
 
@@ -95,8 +97,11 @@ fun FilterPreviewScreen(
             all.sortedByDescending { it.date }
         }
         source = RecipeFilter.decode(context, imageUri, 1800)
-        if (source == null) loadError = "图片读取失败，可能已被移动或删除"
-        if (catalog.isNullOrEmpty()) loadError = if (favoritesOnly) "还没有收藏滤镜，去云创页收藏后再来" else "请先在云创页刷新滤镜"
+        if (source == null) {
+            loadError = "图片读取失败，可能已被移动或删除"
+        } else if (catalog.isNullOrEmpty()) {
+            loadError = if (favoritesOnly) "还没有收藏滤镜，去云创页收藏后再来" else "请先在云创页刷新滤镜"
+        }
     }
 
     val filters = catalog.orEmpty()
@@ -106,16 +111,14 @@ fun FilterPreviewScreen(
     suspend fun paramsFor(recipe: CloudRecipe): Map<String, String> {
         if (recipe.params.isNotEmpty()) return recipe.params
         paramsCache[recipe.id]?.let { return it }
-        val fetched = try {
-            CloudCatalog.fetchParams(recipe.id)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            emptyMap()
-        }
+        val fetched = CloudCatalog.fetchParams(recipe.id)
         if (fetched.isNotEmpty()) {
             paramsCache[recipe.id] = fetched
-            runCatching { CloudCatalog.updateParams(context, recipe, fetched) }
+            try {
+                CloudCatalog.updateParams(context, recipe, fetched)
+            } catch (e: Exception) {
+                Diagnostics.log("滤镜参数缓存写入失败：${e.message}")
+            }
         }
         return fetched
     }
@@ -123,13 +126,25 @@ fun FilterPreviewScreen(
     LaunchedEffect(index, filters, source) {
         val src = source ?: return@LaunchedEffect
         if (filters.isEmpty()) return@LaunchedEffect
+        filterError = null
         val order = listOf(index, index - 1, index + 1, index - 2, index + 2)
             .filter { it in filters.indices }
         for (i in order) {
             val recipe = filters[i]
             if (rendered.containsKey(recipe.id)) continue
-            val params = paramsFor(recipe)
-            rendered[recipe.id] = if (params.isEmpty()) src else withContext(Dispatchers.Default) { RecipeFilter.apply(src, params) }
+            val params = try {
+                paramsFor(recipe)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                if (i == index) filterError = "滤镜参数加载失败，请检查网络后重试"
+                continue
+            }
+            if (params.isEmpty()) {
+                if (i == index) filterError = "这个滤镜没有可用的参数"
+                continue
+            }
+            rendered[recipe.id] = withContext(Dispatchers.Default) { RecipeFilter.apply(src, params) }
         }
         val keep = ((index - 4)..(index + 4)).mapNotNull { filters.getOrNull(it)?.id }.toSet()
         rendered.keys.filter { it !in keep }.forEach { rendered.remove(it) }
@@ -185,7 +200,18 @@ fun FilterPreviewScreen(
                     color = PaperDim, fontSize = 13.sp, modifier = Modifier.padding(24.dp), textAlign = TextAlign.Center,
                 )
                 else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val srcAspect = (source?.width?.toFloat() ?: 1.5f) / (source?.height?.toFloat() ?: 1f)
+                    val src = source ?: return@BoxWithConstraints
+                    if (filterError != null) {
+                        Text(
+                            filterError!!,
+                            color = PaperDim,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(24.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                        return@BoxWithConstraints
+                    }
+                    val srcAspect = src.width.toFloat() / src.height.toFloat()
                     val cardAspect = srcAspect.coerceIn(1.2f, 1.9f)
                     val gap = 10.dp
                     val miniScale = 0.64f
@@ -227,30 +253,32 @@ fun FilterPreviewScreen(
                         for (i in (index - 2)..(index + 2)) {
                             if (i !in filters.indices) continue
                             val recipe = filters[i]
-                            val bitmap = rendered[recipe.id] ?: source
-                            val pos = (i - index) - offset.value
-                            if (abs(pos) > 1.7f) continue
-                            val dist = abs(pos).coerceAtMost(1f)
-                            val scale = 1f - (1f - miniScale) * dist
-                            val nameAlpha = ((0.82f - scale) / (0.82f - miniScale)).coerceIn(0f, 1f)
+                            val bitmap = rendered[recipe.id] ?: src
+                            val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+                            val posBase = (i - index).toFloat()
+                            val isCurrent = i == index
                             Box(
                                 Modifier
                                     .size(mainW, mainH)
-                                    .zIndex(2f - dist)
+                                    .zIndex(2f - abs(posBase))
                                     .graphicsLayer {
+                                        val pos = posBase - offset.value
+                                        val dist = abs(pos).coerceAtMost(1f)
+                                        val scale = 1f - (1f - miniScale) * dist
                                         translationY = pos * slot.toPx()
                                         scaleX = scale
                                         scaleY = scale
+                                        alpha = if (abs(pos) > 1.7f) 0f else 1f
                                     }
                                     .clip(RoundedCornerShape(18.dp)),
                             ) {
                                 Image(
-                                    bitmap = (if (showOriginal) source else bitmap)?.asImageBitmap() ?: return@BoxWithConstraints,
+                                    bitmap = if (showOriginal) src.asImageBitmap() else imageBitmap,
                                     contentDescription = recipe.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                                if (nameAlpha > 0.04f) {
+                                if (!isCurrent) {
                                     Text(
                                         recipe.name,
                                         color = Paper,
@@ -262,7 +290,12 @@ fun FilterPreviewScreen(
                                             .fillMaxWidth()
                                             .background(Color(0x99000000))
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
-                                            .graphicsLayer { alpha = nameAlpha },
+                                            .graphicsLayer {
+                                                val pos = posBase - offset.value
+                                                val dist = abs(pos).coerceAtMost(1f)
+                                                val scale = 1f - (1f - miniScale) * dist
+                                                alpha = ((0.82f - scale) / (0.82f - miniScale)).coerceIn(0f, 1f)
+                                            },
                                     )
                                 }
                             }
@@ -299,8 +332,19 @@ fun FilterPreviewScreen(
                                 // Native resolution: the row-wise filter no longer needs a
                                 // second full-image buffer, so 5568 px stays within heap.
                                 val full = withContext(Dispatchers.IO) { RecipeFilter.decode(context, imageUri, 6000) } ?: bitmap
-                                val params = paramsFor(recipe)
-                                val output = if (params.isEmpty()) full else withContext(Dispatchers.Default) { RecipeFilter.apply(full, params) }
+                                val params = try {
+                                    paramsFor(recipe)
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "滤镜参数加载失败，未保存", Toast.LENGTH_LONG).show()
+                                    return@launch
+                                }
+                                if (params.isEmpty()) {
+                                    Toast.makeText(context, "滤镜没有可用参数，未保存", Toast.LENGTH_LONG).show()
+                                    return@launch
+                                }
+                                val output = withContext(Dispatchers.Default) { RecipeFilter.apply(full, params) }
                                 val name = "NikonLink_" + (recipe.cameraName.ifBlank { recipe.id }) + "_" + System.currentTimeMillis() + ".jpg"
                                 val ok = RecipeFilter.saveToGallery(context, output, name)
                                 if (output !== bitmap) output.recycle()
@@ -311,7 +355,7 @@ fun FilterPreviewScreen(
                             }
                         }
                     },
-                    enabled = !saving,
+                    enabled = !saving && filterError == null,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = NikonYellow, contentColor = Color(0xFF161200)),
                 ) { Text(if (saving) "保存中…" else "保存 JPEG", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
