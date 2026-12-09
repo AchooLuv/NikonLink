@@ -603,24 +603,26 @@ private fun ThumbCell(
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(formatBytes(item.size), color = PaperDim, fontSize = 8.5.sp, lineHeight = 8.5.sp)
-                Spacer(Modifier.weight(1f))
-                if (onPlay != null) {
-                    Box(
-                        Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x33FFFFFF))
-                            .clickable { onPlay() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            if (item.primary.kind == FileKind.MOVIE) Icons.Rounded.PlayArrow else Icons.Rounded.Palette,
-                            contentDescription = if (item.primary.kind == FileKind.MOVIE) "播放视频" else "套用滤镜",
-                            tint = NikonYellow,
-                            modifier = Modifier.size(13.dp),
-                        )
-                    }
-                }
+            }
+        }
+
+        if (onPlay != null) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 8.dp, bottom = 8.dp)
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x33FFFFFF))
+                    .clickable { onPlay() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (item.primary.kind == FileKind.MOVIE) Icons.Rounded.PlayArrow else Icons.Rounded.Palette,
+                    contentDescription = if (item.primary.kind == FileKind.MOVIE) "播放视频" else "套用滤镜",
+                    tint = NikonYellow,
+                    modifier = Modifier.size(13.dp),
+                )
             }
         }
     }
