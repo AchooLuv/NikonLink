@@ -1410,6 +1410,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     private suspend fun reconnectLoop(cause: Throwable) {
+        // A link can die while its old Network/socket factory is still cached. Manual
+        // reconnect always releases those first; do the same here or every retry can
+        // keep dialing the stale route.
+        wifi.release()
+        client.socketFactory = javax.net.SocketFactory.getDefault()
         for (attempt in 1..30) {
             if (userDisconnected) return
             val wait = reconnectDelaySeconds(attempt)
@@ -1439,13 +1444,16 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     continue
                 }
                 client.connect(host)
+                wifi.acquireLock()
                 currentHost = host
 
                 val info = client.deviceInfo()
+                _eventsSupported.value = client.eventsAvailable
                 _state.value = ConnState.Connected(info.model.ifBlank { "Nikon 相机" })
                 ConnectionService.update(app, "已重新连接 ${info.model.ifBlank { "Nikon 相机" }}")
                 Diagnostics.log("重连成功：$host")
                 startKeepAlive()
+                refreshIdentityStorage()
                 refreshLibrary()
                 return
             } catch (cancel: CancellationException) {

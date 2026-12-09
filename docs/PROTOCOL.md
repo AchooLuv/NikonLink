@@ -32,9 +32,9 @@
 | 事件 `0x4002` | param1=句柄 | ObjectAdded（卡） | ✅ 存卡照片句柄来源 |
 | 事件 `0x400D` | param1=句柄 | ObjectAdded 变体（事件队列） | ✅ 遥控照片兜底 |
 | `0x9207` | `0xFFFFFFFF`=不 AF / `0xFFFFFFFE`=先 AF；`0`=卡 / `1`=SDRAM | InitiateCaptureRecInMedia（快门） | ✅ 实测存卡成功 |
-| `0x90C0` | `0xFFFFFFFF` | InitiateCaptureRecInSdram | 备用（未接入） |
 | `0x90C8` | 无 | DeviceReady | ✅ |
-| `0x9209` | 无 | 厂商存储 ID | 备用（仅诊断，实测仅返回卡） |
+| `0x90C0` | `0xFFFFFFFF` | InitiateCaptureRecInSdram（快门备用路径） | ✅ |
+| `0x9209` | 无 | 厂商存储 ID（拍摄前快照含 SDRAM） | ✅ |
 | `0x90C1` | 无 | AfDrive（AF-ON） | ✅ |
 | `0x9205` | x, y | ChangeAfArea（点选对焦，1024×768 坐标） | ✅ |
 | `0x5010` | s16 | 曝光补偿（1/1000 EV，±5 EV，1/3 档枚举） | ✅ |
