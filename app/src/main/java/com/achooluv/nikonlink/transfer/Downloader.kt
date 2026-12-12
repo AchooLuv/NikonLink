@@ -179,12 +179,36 @@ class Downloader(
                     if (supportsPartial) {
                         raf.seek(fileBytes)
                         var chunk = chunkSize
+                        var lastPartialAt = 0L
                         while (fileBytes < file.size) {
                             coroutineContext.ensureActive()
                             val want = minOf(chunk.toLong(), file.size - fileBytes).toInt()
+                            var chunkRead = 0L
                             try {
                                 val written = client.downloadRange(file.handle, fileBytes, want) { input, count ->
                                     input.copyTo(rafOut, count, copyBuffer)
+                                    chunkRead += count
+                                    // A 4 MiB chunk can take a long time on a slow
+                                    // camera link; report mid-chunk so the UI is not
+                                    // stuck at 0% while bytes are actually arriving.
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastPartialAt >= 400) {
+                                        lastPartialAt = now
+                                        onProgress(
+                                            Progress(
+                                                active = true,
+                                                fileName = file.name,
+                                                index = index + 1,
+                                                count = queue.size,
+                                                totalBytes = totalBytes + fileBytes + chunkRead,
+                                                totalSize = totalSize + file.size,
+                                                speed = speed,
+                                                message = message,
+                                                doneCount = doneCount,
+                                                failedCount = failedCount,
+                                            ),
+                                        )
+                                    }
                                 }
                                 writeError?.let { throw it }
                                 if (written <= 0L) throw IOException("相机在偏移 $fileBytes 处返回了空数据块")

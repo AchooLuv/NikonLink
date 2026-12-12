@@ -1808,6 +1808,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private val pendingLock = Any()
     private var queueWorker: Job? = null
 
+    /** Set immediately by the cancel button so late progress callbacks cannot
+     *  resurrect the download banner while the current blocking PTP read drains. */
+    @Volatile
+    private var transferCancelled = false
+
     /** Handles that are queued or currently downloading, for the grid indicator. */
     private val _transferHandles = MutableStateFlow<Set<Int>>(emptySet())
     val transferHandles: StateFlow<Set<Int>> = _transferHandles
@@ -1818,6 +1823,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
      */
     fun download(files: List<CameraFile>) {
         if (files.isEmpty()) return
+        transferCancelled = false
         val expanded = if (settings.pairJpeg.value) expandRawJpegPairs(files) else files
         synchronized(pendingLock) {
             for (file in expanded) {
@@ -1845,7 +1851,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     var lastDone = 0
                     val result = runCatching {
                         downloader.download(client, batch, chunk, partial) { p ->
-                            _progress.value = p
+                            if (!transferCancelled) _progress.value = p
                             // Update "downloaded" badges as each file lands, not at batch end.
                             if (p.doneCount > lastDone) {
                                 lastDone = p.doneCount
@@ -2037,6 +2043,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     fun cancelDownloads() {
+        transferCancelled = true
         _transferHandles.value = emptySet()
         synchronized(pendingLock) {
             pendingFiles.clear()

@@ -63,9 +63,11 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.achooluv.nikonlink.ConnState
 import com.achooluv.nikonlink.NikonLinkRepository
 import com.achooluv.nikonlink.camera.CameraFile
@@ -512,7 +514,13 @@ private fun ThumbCell(
         if (bitmap == null) {
             val bytes = load()
             val decoded = bytes?.let {
-                com.achooluv.nikonlink.util.BitmapDecoding.sampledBytes(it, 360, android.graphics.Bitmap.Config.RGB_565)
+                // JPEG decoding is CPU-bound; keep it off the UI dispatcher so
+                // scrolling/refreshing a large grid does not freeze the page.
+                withContext(Dispatchers.Default) {
+                    com.achooluv.nikonlink.util.BitmapDecoding.sampledBytes(
+                        it, 360, android.graphics.Bitmap.Config.RGB_565,
+                    )
+                }
             }
             if (decoded != null) store.put(item.primary.handle, decoded) else store.markEmpty(item.primary.handle)
         }
