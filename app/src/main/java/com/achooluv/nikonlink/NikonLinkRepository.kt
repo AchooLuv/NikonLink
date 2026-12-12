@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 /** Connection lifecycle as the UI sees it. */
@@ -1121,19 +1122,28 @@ class NikonLinkRepository private constructor(private val app: Application) {
         host: String? = null,
         mode: ConnectMode = settings.mode.value,
     ) {
-        connectJob?.cancel()
+        val previousConnect = connectJob
+        previousConnect?.cancel()
         reconnectJob?.cancel()
         reconnectJob = null
         userDisconnected = false
         settings.setMode(mode)
+        // A retry must not overlap with library transactions or with a pending
+        // CloseSession from the previous connection.
+        val pendingLibrary = cancelLibraryJobs()
         connectJob = scope.launch {
+            _state.value = ConnState.Connecting("正在准备连接…")
             try {
-                _state.value = ConnState.Connecting("正在准备连接…")
+                previousConnect?.join()
+                disconnectJob?.join()
                 // Closing a live link fires onDisconnected synchronously; swallow it
                 // so it cannot spawn a competing reconnect loop.
                 suppressDisconnect = true
                 runCatching { client.close() }
                 suppressDisconnect = false
+                // Force-closing sockets unblocks any old library transaction; wait
+                // for those coroutines before reusing the client for a new connection.
+                pendingLibrary.forEach { job -> withTimeoutOrNull(2_000) { job.join() } }
                 // A socket factory captured from an old Network keeps dialing a dead
                 // route (the "must clear app data to reconnect" bug) — always reset.
                 client.socketFactory = javax.net.SocketFactory.getDefault()
@@ -1307,6 +1317,10 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
     fun disconnect() {
         userDisconnected = true
+        // Stop library work before CloseSession: an in-flight ObjectInfo /
+        // thumbnail transaction holds the PTP transaction lock, so closing the
+        // session behind it can leave the camera's session open.
+        val pendingLibrary = cancelLibraryJobs()
         connectJob?.cancel()
         reconnectJob?.cancel()
         reconnectJob = null
@@ -1327,13 +1341,29 @@ class NikonLinkRepository private constructor(private val app: Application) {
         extrasLoaded = false
         _extras.value = null
         _progress.value = _progress.value.copy(active = false)
+        _libraryBusy.value = false
+        _hasMore.value = false
         // Closing the session is a PTP round trip: keep it off the UI thread.
-        scope.launch {
-            suppressDisconnect = true
-            runCatching { client.close() }
-            suppressDisconnect = false
-            client.socketFactory = javax.net.SocketFactory.getDefault()
-            runCatching { wifi.release() }
+        // close() is bounded, so a blocked library transaction can no longer
+        // leave the camera holding a stale session.
+        if (disconnectJob?.isActive != true) {
+            Diagnostics.log("断开连接：取消库任务 ${pendingLibrary.size} 个")
+            disconnectJob = scope.launch {
+                suppressDisconnect = true
+                try {
+                    // close() is bounded: if a library transaction is still in
+                    // flight it drops the sockets instead of waiting 45 seconds.
+                    runCatching { client.close() }
+                    Diagnostics.log("断开连接：CloseSession=${client.lastCloseSessionOk}")
+                    // Let the now-unblocked library coroutines exit before a new
+                    // connect() can reuse the same client object.
+                    pendingLibrary.forEach { job -> withTimeoutOrNull(2_000) { job.join() } }
+                } finally {
+                    suppressDisconnect = false
+                    client.socketFactory = javax.net.SocketFactory.getDefault()
+                    runCatching { wifi.release() }
+                }
+            }
         }
     }
 
@@ -1384,6 +1414,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
      */
     fun cancelConnect() {
         userDisconnected = true
+        val pendingLibrary = cancelLibraryJobs()
         connectJob?.cancel()
         connectJob = null
         reconnectJob?.cancel()
@@ -1398,14 +1429,20 @@ class NikonLinkRepository private constructor(private val app: Application) {
         // Leave the busy state right away: scanner callbacks are silenced by the
         // cancelled job, and the socket teardown below runs in the background.
         _state.value = ConnState.Idle
-        scope.launch {
-            suppressDisconnect = true
-            runCatching { client.close() }
-            suppressDisconnect = false
-            client.socketFactory = javax.net.SocketFactory.getDefault()
-            runCatching { wifi.release() }
-            ConnectionService.stop(app)
-            Diagnostics.log("用户取消了连接/重连")
+        if (disconnectJob?.isActive != true) {
+            disconnectJob = scope.launch {
+                suppressDisconnect = true
+                try {
+                    runCatching { client.close() }
+                    pendingLibrary.forEach { job -> withTimeoutOrNull(2_000) { job.join() } }
+                } finally {
+                    suppressDisconnect = false
+                    client.socketFactory = javax.net.SocketFactory.getDefault()
+                    runCatching { wifi.release() }
+                    ConnectionService.stop(app)
+                    Diagnostics.log("用户取消了连接/重连")
+                }
+            }
         }
     }
 
@@ -1496,10 +1533,30 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
 
     private var fillJob: Job? = null
+    private var libraryRefreshJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var disconnectJob: Job? = null
     private val libraryMutex = Mutex()
 
+    /**
+     * Stops every coroutine that can still send PTP requests for the library.
+     * These jobs are deliberately separate from the connection jobs: the camera
+     * must not receive new transactions while CloseSession is being sent.
+     */
+    private fun cancelLibraryJobs(): List<Job> {
+        val jobs = listOfNotNull(libraryRefreshJob, fillJob, loadMoreJob)
+        libraryRefreshJob = null
+        fillJob = null
+        loadMoreJob = null
+        jobs.forEach { it.cancel() }
+        _libraryBusy.value = false
+        _hasMore.value = false
+        return jobs
+    }
+
     fun refreshLibrary() {
-        scope.launch {
+        libraryRefreshJob?.cancel()
+        libraryRefreshJob = scope.launch {
             if (_state.value !is ConnState.Connected) return@launch
             fillJob?.cancelAndJoin()
             fillJob = null
@@ -1519,6 +1576,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     runCatching { client.objectHandles(id) }.onSuccess { handles += it.toList() }
                 }
                 val sorted = handles.distinct().sortedDescending()
+                if (_state.value !is ConnState.Connected) return@launch
                 libraryMutex.withLock {
                     val first = readSlice(sorted, 0) ?: run {
                         Diagnostics.log("库刷新跳过：传输/删除进行中")
@@ -1532,6 +1590,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     _hasMore.value = sorted.size > PAGE_SIZE
                     Diagnostics.log("库刷新：相机文件 ${sorted.size} 个，首批 ${first.size} 个")
                 }
+                if (_state.value !is ConnState.Connected) return@launch
                 if (!extrasLoaded && _files.value.isNotEmpty()) {
                     extrasLoaded = true
                     runCatching { loadExtras() }
@@ -1547,7 +1606,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     fun loadMore() {
-        scope.launch {
+        loadMoreJob?.cancel()
+        loadMoreJob = scope.launch {
             if (_libraryBusy.value) return@launch
             _libraryBusy.value = true
             try {
@@ -1561,10 +1621,12 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
     private suspend fun readSlice(handles: List<Int>, start: Int): List<CameraFile>? {
         if (start >= handles.size) return emptyList()
+        if (_state.value !is ConnState.Connected) return null
         if (_progress.value.active || _delete.value.active) return null
         val slice = handles.subList(start, minOf(start + PAGE_SIZE, handles.size))
         val loaded = ArrayList<CameraFile>(slice.size)
         for (handle in slice) {
+            if (_state.value !is ConnState.Connected) return null
             if (_progress.value.active || _delete.value.active) return null
             val info = runCatching { client.objectInfo(handle) }.getOrNull() ?: continue
             if (info.isFolder) continue
@@ -1579,6 +1641,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
     /** Fills remaining pages slowly, yielding to transfers, so totals converge. */
     private fun startBackgroundFill() {
         fillJob?.cancel()
+        if (_state.value !is ConnState.Connected) return
         fillJob = scope.launch {
             while (_hasMore.value && _state.value is ConnState.Connected) {
                 if (_progress.value.active || _delete.value.active) {

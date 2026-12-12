@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import javax.net.SocketFactory
 import kotlin.concurrent.withLock
@@ -55,6 +56,11 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
     /** False when the body refused the event channel; downloads still work, events do not. */
     @Volatile
     var eventsAvailable: Boolean = false
+        private set
+
+    /** Last CloseSession result, for connection diagnostics. */
+    @Volatile
+    var lastCloseSessionOk: Boolean? = null
         private set
 
     /**
@@ -223,13 +229,33 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
         sessionId = id
     }
 
-    private fun closeSession() {
-        runCatching { transaction(Ptp.OP_CLOSE_SESSION, IntArray(0)) }
-    }
-
+    /**
+     * Tries a graceful CloseSession, but never lets an in-flight library
+     * transaction hold the app (and the camera's PTP/IP session) hostage.
+     * If the transaction lock is busy, the sockets are closed instead; the
+     * camera then drops the session as it does when the host disappears.
+     */
     override fun close() {
         if (!closed) {
-            runCatching { closeSession() }
+            val lockAcquired = runCatching {
+                txnLock.tryLock(1_500, TimeUnit.MILLISECONDS)
+            }.getOrDefault(false)
+            if (lockAcquired) {
+                val socket = cmdSocket
+                val oldTimeout = runCatching { socket?.soTimeout }.getOrNull()
+                try {
+                    runCatching { socket?.soTimeout = 1_500 }
+                    lastCloseSessionOk = runCatching {
+                        executeLocked(Ptp.OP_CLOSE_SESSION, IntArray(0), null, null)
+                        true
+                    }.getOrDefault(false)
+                } finally {
+                    runCatching { if (oldTimeout != null) socket?.soTimeout = oldTimeout }
+                    txnLock.unlock()
+                }
+            } else {
+                lastCloseSessionOk = false
+            }
         }
         markDead(PtpLinkException("Closed by app"))
         eventThread?.interrupt()
