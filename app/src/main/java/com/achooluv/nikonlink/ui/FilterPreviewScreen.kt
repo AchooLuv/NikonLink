@@ -2,25 +2,20 @@ package com.achooluv.nikonlink.ui
 
 import android.graphics.Bitmap
 import android.widget.Toast
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.width
-import androidx.compose.animation.core.Animatable
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.zIndex
-import kotlin.math.abs
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,9 +23,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -65,8 +65,31 @@ import com.achooluv.nikonlink.cloud.CloudRecipe
 import com.achooluv.nikonlink.cloud.RecipeFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+private const val GROUP_COLUMNS = 4
+private const val GROUP_ROWS = 2
+private const val GROUP_SIZE = GROUP_COLUMNS * GROUP_ROWS
+
+private val PARAM_LABELS = listOf(
+    "baseName" to "基础风格",
+    "contrast" to "对比度",
+    "highlight" to "高光",
+    "shadow" to "阴影",
+    "whiteLevel" to "白色阶",
+    "blackLevel" to "黑色阶",
+    "saturation" to "饱和度",
+    "clarity" to "清晰度",
+    "sharpening" to "锐化",
+    "middleRangeSharp" to "中间锐化",
+    "quickSharp" to "快速锐化",
+)
 
 /** Full-screen filter preview for one already-downloaded photo. */
 @Composable
@@ -83,69 +106,147 @@ fun FilterPreviewScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
     var showOriginal by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    var filterError by remember { mutableStateOf<String?>(null) }
-    val rendered = remember { mutableStateMapOf<String, Bitmap>() }
+    var paramsError by remember { mutableStateOf<String?>(null) }
+    var currentParams by remember { mutableStateOf<Map<String, String>?>(null) }
+    var mainImage by remember { mutableStateOf<Bitmap?>(null) }
+    var thumbSource by remember { mutableStateOf<Bitmap?>(null) }
+    var index by remember { mutableIntStateOf(0) }
+
+    val favorites by CloudUiCache.favorites
     val paramsCache = remember { mutableStateMapOf<String, Map<String, String>>() }
+    val thumbCache = remember { mutableStateMapOf<String, Bitmap>() }
+    // A new filter tap cancels its predecessor, but a CPU-bound render already
+    // inside apply() cannot be interrupted; serialise them so rapid taps do not
+    // pile up full-resolution bitmaps.
+    val mainRenderLock = remember { Mutex() }
+
+    val filters = catalog.orEmpty()
+    val current = filters.getOrNull(index)
+    val pageCount = ((filters.size + GROUP_SIZE - 1) / GROUP_SIZE).coerceAtLeast(1)
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
 
     LaunchedEffect(Unit) {
+        val favoriteOrder = CloudCatalog.loadFavoriteOrder(context)
+        CloudUiCache.favorites.value = favoriteOrder
         val all = CloudCatalog.loadCached(context).orEmpty()
-        catalog = if (favoritesOnly) {
-            CloudCatalog.loadFavoriteOrder(context).mapNotNull { id -> all.firstOrNull { it.id == id } }
+        val list = if (favoritesOnly) {
+            favoriteOrder.mapNotNull { id -> all.firstOrNull { it.id == id } }
         } else {
             all.sortedByDescending { it.date }
         }
-        source = RecipeFilter.decode(context, imageUri, 1800)
-        if (source == null) {
+        catalog = list
+        val image = RecipeFilter.decode(context, imageUri, 1800)
+        source = image
+        if (image == null) {
             loadError = "图片读取失败，可能已被移动或删除"
-        } else if (catalog.isNullOrEmpty()) {
+        } else if (list.isEmpty()) {
             loadError = if (favoritesOnly) "还没有收藏滤镜，去云创页收藏后再来" else "请先在云创页刷新滤镜"
         }
     }
 
-    val filters = catalog.orEmpty()
-    var index by remember { mutableStateOf(0) }
-    val current = filters.getOrNull(index)
+    LaunchedEffect(source) {
+        val src = source
+        thumbSource = if (src == null) null else RecipeFilter.decode(context, imageUri, 240)
+    }
 
-    suspend fun paramsFor(recipe: CloudRecipe): Map<String, String> {
+    suspend fun persistParams(recipe: CloudRecipe, params: Map<String, String>) {
+        try {
+            CloudCatalog.updateParams(context, recipe, params)
+        } catch (e: Exception) {
+            Diagnostics.log("滤镜参数缓存写入失败：${e.message}")
+        }
+    }
+
+    suspend fun paramsFor(recipe: CloudRecipe, persist: Boolean = true): Map<String, String> {
         if (recipe.params.isNotEmpty()) return recipe.params
-        paramsCache[recipe.id]?.let { return it }
+        paramsCache[recipe.id]?.let { cached ->
+            if (persist) persistParams(recipe, cached)
+            return cached
+        }
         val fetched = CloudCatalog.fetchParams(recipe.id)
         if (fetched.isNotEmpty()) {
             paramsCache[recipe.id] = fetched
-            try {
-                CloudCatalog.updateParams(context, recipe, fetched)
-            } catch (e: Exception) {
-                Diagnostics.log("滤镜参数缓存写入失败：${e.message}")
-            }
+            if (persist) persistParams(recipe, fetched)
         }
         return fetched
     }
 
-    LaunchedEffect(index, filters, source) {
-        val src = source ?: return@LaunchedEffect
-        if (filters.isEmpty()) return@LaunchedEffect
-        filterError = null
-        val order = listOf(index, index - 1, index + 1, index - 2, index + 2)
-            .filter { it in filters.indices }
-        for (i in order) {
-            val recipe = filters[i]
-            if (rendered.containsKey(recipe.id)) continue
-            val params = try {
-                paramsFor(recipe)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (e: Exception) {
-                if (i == index) filterError = "滤镜参数加载失败，请检查网络后重试"
-                continue
-            }
+    LaunchedEffect(current?.id, filters.size) {
+        val recipe = current
+        currentParams = null
+        paramsError = null
+        if (recipe == null) return@LaunchedEffect
+        try {
+            val params = paramsFor(recipe)
             if (params.isEmpty()) {
-                if (i == index) filterError = "这个滤镜没有可用的参数"
-                continue
+                paramsError = "这个滤镜没有可用的参数"
+            } else {
+                currentParams = params
             }
-            rendered[recipe.id] = withContext(Dispatchers.Default) { RecipeFilter.apply(src, params) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (e: Exception) {
+            paramsError = "滤镜参数加载失败，请检查网络后重试"
         }
-        val keep = ((index - 4)..(index + 4)).mapNotNull { filters.getOrNull(it)?.id }.toSet()
-        rendered.keys.filter { it !in keep }.forEach { rendered.remove(it) }
+    }
+
+    LaunchedEffect(current?.id, currentParams, source) {
+        val recipe = current
+        val src = source
+        val params = currentParams
+        if (recipe == null || src == null || params == null) {
+            mainImage = null
+            return@LaunchedEffect
+        }
+        mainImage = null
+        val rendered = withContext(Dispatchers.Default) {
+            mainRenderLock.withLock {
+                ensureActive()
+                RecipeFilter.apply(src, params)
+            }
+        }
+        ensureActive()
+        mainImage = rendered
+    }
+
+    LaunchedEffect(pagerState.currentPage, filters, thumbSource) {
+        val thumb = thumbSource ?: return@LaunchedEffect
+        val page = pagerState.currentPage
+        val start = page * GROUP_SIZE
+        val end = minOf(filters.size, start + GROUP_SIZE)
+        val missing = (start until end).filter { i -> !thumbCache.containsKey(filters[i].id) }
+        // Fetch one page's parameters together; doing eight detail requests in
+        // sequence made the second row of thumbnails look permanently blank.
+        val paramsByIndex = coroutineScope {
+            missing.map { i ->
+                async {
+                    ensureActive()
+                    i to try {
+                        paramsFor(filters[i], persist = false)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        emptyMap()
+                    }
+                }
+            }.map { it.await() }.toMap()
+        }
+        for (i in missing) {
+            val recipe = filters[i]
+            val params = paramsByIndex[i].orEmpty()
+            if (params.isEmpty()) continue
+            val bitmap = withContext(Dispatchers.Default) { RecipeFilter.apply(thumb, params) }
+            thumbCache[recipe.id] = bitmap
+        }
+        val keepStart = ((page - 1).coerceAtLeast(0)) * GROUP_SIZE
+        val keepEnd = minOf(filters.size, ((page + 2) * GROUP_SIZE))
+        val keep = filters.subList(keepStart, keepEnd).mapTo(HashSet()) { it.id }
+        thumbCache.keys.filter { it !in keep }.forEach { thumbCache.remove(it) }
+    }
+
+    fun toggleFavorite() {
+        val recipe = current ?: return
+        CloudUiCache.toggleFavorite(context, recipe.id)
     }
 
     Column(
@@ -156,161 +257,106 @@ fun FilterPreviewScreen(
             .navigationBarsPadding(),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                AnimatedContent(
-                    targetState = current,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-                    label = "filterTitle",
-                ) { recipe ->
-                    Text(
-                        recipe?.name ?: if (favoritesOnly) "仅收藏滤镜" else "选择滤镜",
-                        color = Paper,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
                 Text(
-                    if (filters.isNotEmpty()) "${index + 1}/${filters.size} · ${current?.author.orEmpty()}"
-                    else "上下滑动切换滤镜",
+                    current?.displayName ?: if (favoritesOnly) "仅收藏滤镜" else "选择滤镜",
+                    color = Paper,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (current != null && filters.isNotEmpty()) {
+                        "${index + 1}/${filters.size} · ${current.author}"
+                    } else {
+                        "左右滑动切换滤镜组"
+                    },
                     color = PaperDim,
                     fontSize = 11.sp,
                 )
+            }
+            if (current != null) {
+                IconButton(onClick = { toggleFavorite() }) {
+                    Icon(
+                        if (current.id in favorites) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (current.id in favorites) "取消收藏" else "收藏",
+                        tint = if (current.id in favorites) NikonYellow else PaperDim,
+                    )
+                }
             }
             IconButton(onClick = onClose) {
                 Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Paper)
             }
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .aspectRatio(3f / 2f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(InkCard),
+            contentAlignment = Alignment.Center,
+        ) {
             when {
                 loadError != null -> Text(
-                    loadError!!, color = PaperDim, fontSize = 13.sp,
-                    modifier = Modifier.padding(24.dp), textAlign = TextAlign.Center,
+                    loadError!!,
+                    color = PaperDim,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(24.dp),
+                    textAlign = TextAlign.Center,
                 )
                 source == null -> CircularProgressIndicator(color = NikonYellow)
-                filters.isEmpty() -> Text(
-                    if (favoritesOnly) "还没有收藏滤镜，去云创页收藏后再来" else "请先在云创页刷新滤镜",
-                    color = PaperDim, fontSize = 13.sp, modifier = Modifier.padding(24.dp), textAlign = TextAlign.Center,
+                paramsError != null -> Text(
+                    paramsError!!,
+                    color = PaperDim,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(24.dp),
+                    textAlign = TextAlign.Center,
                 )
-                else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val src = source ?: return@BoxWithConstraints
-                    if (filterError != null) {
-                        Text(
-                            filterError!!,
-                            color = PaperDim,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(24.dp),
-                            textAlign = TextAlign.Center,
+                else -> {
+                    val shown = if (showOriginal) source else mainImage
+                    if (shown != null) {
+                        Image(
+                            bitmap = remember(shown) { shown.asImageBitmap() },
+                            contentDescription = current?.displayName,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
                         )
-                        return@BoxWithConstraints
-                    }
-                    val srcAspect = src.width.toFloat() / src.height.toFloat()
-                    val cardAspect = srcAspect.coerceIn(1.2f, 1.9f)
-                    val gap = 10.dp
-                    val miniScale = 0.64f
-                    val fitHeight = ((maxHeight / 2 - gap - 8.dp) / 1.14f).coerceAtLeast(160.dp)
-                    val mainH = ((maxWidth - 36.dp) / cardAspect).coerceAtMost(fitHeight)
-                    val mainW = mainH * cardAspect
-                    val slot = mainH / 2 + gap + (mainH * miniScale) / 2
-                    val offset = remember { Animatable(0f) }
-                    fun settle() {
-                        scope.launch {
-                            val target = when {
-                                offset.value > 0.18f -> 1f
-                                offset.value < -0.18f -> -1f
-                                else -> 0f
-                            }
-                            offset.animateTo(target, tween(220))
-                            if (target != 0f) {
-                                index = (index + target.toInt()).coerceIn(0, filters.lastIndex)
-                                offset.snapTo(0f)
-                            }
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .clipToBounds()
-                            .pointerInput(filters.size, slot) {
-                                detectVerticalDragGestures(
-                                    onDragEnd = { settle() },
-                                    onVerticalDrag = { _, dy ->
-                                        scope.launch {
-                                            offset.snapTo((offset.value - dy / slot.toPx()).coerceIn(-1f, 1f))
-                                        }
-                                    },
-                                )
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        for (i in (index - 2)..(index + 2)) {
-                            if (i !in filters.indices) continue
-                            val recipe = filters[i]
-                            val bitmap = rendered[recipe.id] ?: src
-                            val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
-                            val posBase = (i - index).toFloat()
-                            val isCurrent = i == index
-                            Box(
-                                Modifier
-                                    .size(mainW, mainH)
-                                    .zIndex(2f - abs(posBase))
-                                    .graphicsLayer {
-                                        val pos = posBase - offset.value
-                                        val dist = abs(pos).coerceAtMost(1f)
-                                        val scale = 1f - (1f - miniScale) * dist
-                                        translationY = pos * slot.toPx()
-                                        scaleX = scale
-                                        scaleY = scale
-                                        alpha = if (abs(pos) > 1.7f) 0f else 1f
-                                    }
-                                    .clip(RoundedCornerShape(18.dp)),
-                            ) {
-                                Image(
-                                    bitmap = if (showOriginal) src.asImageBitmap() else imageBitmap,
-                                    contentDescription = recipe.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                                if (!isCurrent) {
-                                    Text(
-                                        recipe.name,
-                                        color = Paper,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .fillMaxWidth()
-                                            .background(Color(0x99000000))
-                                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                                            .graphicsLayer {
-                                                val pos = posBase - offset.value
-                                                val dist = abs(pos).coerceAtMost(1f)
-                                                val scale = 1f - (1f - miniScale) * dist
-                                                alpha = ((0.82f - scale) / (0.82f - miniScale)).coerceIn(0f, 1f)
-                                            },
-                                    )
-                                }
-                            }
-                        }
+                    } else {
+                        CircularProgressIndicator(color = NikonYellow)
                     }
                 }
             }
         }
 
         if (filters.isNotEmpty() && source != null && loadError == null) {
+            FilterGroupPager(
+                filters = filters,
+                selectedIndex = index,
+                thumbCache = thumbCache,
+                pagerState = pagerState,
+                pageCount = pageCount,
+                onSelect = { selected -> index = selected },
+            )
+
+            ParameterStrip(currentParams, paramsError, Modifier.weight(1f))
+
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(14.dp)).background(InkCard)
+                    Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(InkCard)
                         .pointerInput(Unit) {
                             detectTapGestures(onPress = {
                                 showOriginal = true
@@ -322,48 +368,211 @@ fun FilterPreviewScreen(
                 ) { Text("按住对比原图", color = PaperDim, fontSize = 12.sp) }
                 Button(
                     onClick = {
-                        val recipe = filters.getOrNull(index) ?: return@Button
-                        val bitmap = rendered[recipe.id] ?: source ?: return@Button
+                        val recipe = current ?: return@Button
+                        val params = currentParams ?: return@Button
+                        val src = source ?: return@Button
                         saving = true
                         scope.launch {
                             try {
-                                // Native resolution: the row-wise filter no longer needs a
-                                // second full-image buffer, so 5568 px stays within heap.
-                                val full = withContext(Dispatchers.IO) { RecipeFilter.decode(context, imageUri, 6000) } ?: bitmap
-                                val params = try {
-                                    paramsFor(recipe)
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "滤镜参数加载失败，未保存", Toast.LENGTH_LONG).show()
-                                    return@launch
+                                val full = withContext(Dispatchers.IO) {
+                                    RecipeFilter.decode(context, imageUri, 6000)
+                                } ?: src
+                                val output = withContext(Dispatchers.Default) {
+                                    RecipeFilter.apply(full, params)
                                 }
-                                if (params.isEmpty()) {
-                                    Toast.makeText(context, "滤镜没有可用参数，未保存", Toast.LENGTH_LONG).show()
-                                    return@launch
-                                }
-                                val output = withContext(Dispatchers.Default) { RecipeFilter.apply(full, params) }
-                                val name = "NikonLink_" + (recipe.cameraName.ifBlank { recipe.id }) + "_" + System.currentTimeMillis() + ".jpg"
+                                val name = "NikonLink_" + (recipe.cameraName.ifBlank { recipe.id }) +
+                                    "_" + System.currentTimeMillis() + ".jpg"
                                 val ok = RecipeFilter.saveToGallery(context, output, name)
-                                if (output !== bitmap) output.recycle()
-                                if (full !== bitmap && full !== output) full.recycle()
-                                Toast.makeText(context, if (ok) "已保存到相册" else "保存失败", Toast.LENGTH_LONG).show()
+                                if (output !== full) output.recycle()
+                                if (full !== src) full.recycle()
+                                Toast.makeText(
+                                    context,
+                                    if (ok) "已保存到相册" else "保存失败",
+                                    Toast.LENGTH_LONG,
+                                ).show()
                             } finally {
                                 saving = false
                             }
                         }
                     },
-                    enabled = !saving && filterError == null,
+                    enabled = !saving && currentParams != null && paramsError == null,
+                    modifier = Modifier.height(44.dp),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = NikonYellow, contentColor = Color(0xFF161200)),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NikonYellow,
+                        contentColor = Color(0xFF161200),
+                    ),
                 ) { Text(if (saving) "保存中…" else "保存 JPEG", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
             }
             Text(
-                "上下滑动切换滤镜 · 仅已下载至手机的图片",
-                color = NikonLinkTheme.colors.dim, fontSize = 10.sp,
+                "点击切换滤镜 · 收藏后自动同步云创",
+                color = NikonLinkTheme.colors.dim,
+                fontSize = 10.sp,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun FilterGroupPager(
+    filters: List<CloudRecipe>,
+    selectedIndex: Int,
+    thumbCache: Map<String, Bitmap>,
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    pageCount: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("滤镜预览", color = NikonYellow, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.weight(1f))
+        Text(
+            "左右滑动切换分组 · 第 ${pagerState.currentPage + 1}/$pageCount 组",
+            color = PaperDim,
+            fontSize = 9.sp,
+        )
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        val tileHeight = ((maxWidth - 18.dp) / 4f) / 1.5f
+        HorizontalPager(
+            state = pagerState,
+            pageSpacing = 0.dp,
+            modifier = Modifier.fillMaxWidth().height(tileHeight * 2 + 6.dp),
+        ) { page ->
+        val start = page * GROUP_SIZE
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (row in 0 until GROUP_ROWS) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (col in 0 until GROUP_COLUMNS) {
+                        val i = start + row * GROUP_COLUMNS + col
+                        if (i < filters.size) {
+                            val recipe = filters[i]
+                            FilterTile(
+                                recipe = recipe,
+                                bitmap = thumbCache[recipe.id],
+                                selected = i == selectedIndex,
+                                onClick = { onSelect(i) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun FilterTile(
+    recipe: CloudRecipe,
+    bitmap: Bitmap?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(9.dp)
+    Box(
+        modifier
+            .aspectRatio(1.5f)
+            .clip(shape)
+            .background(InkCard)
+            .then(if (selected) Modifier.border(1.5.dp, NikonYellow, shape) else Modifier)
+            .pointerInput(recipe.id) { detectTapGestures { onClick() } },
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = remember(bitmap) { bitmap.asImageBitmap() },
+                contentDescription = recipe.displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            CircularProgressIndicator(
+                modifier = Modifier.size(13.dp).align(Alignment.Center),
+                strokeWidth = 1.5.dp,
+                color = NikonYellow,
+            )
+        }
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(Color(0x66000000))
+                .padding(horizontal = 4.dp, vertical = 0.5.dp),
+        ) {
+            Text(
+                recipe.displayName,
+                color = if (selected) NikonYellow else Paper,
+                fontSize = 7.5.sp,
+                lineHeight = 9.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ParameterStrip(params: Map<String, String>?, error: String?, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("当前参数", color = NikonYellow, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            if (error != null) Text(error, color = Ember, fontSize = 9.sp)
+        }
+        if (params == null) {
+            Text("参数加载中…", color = PaperDim, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+        } else {
+            val shown = PARAM_LABELS.mapNotNull { (key, label) ->
+                params[key]?.let { raw ->
+                    val value = if (raw == "-" || raw.equals("gamma", true)) "默认" else raw
+                    label to value
+                }
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(top = 4.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    shown.forEach { (label, value) ->
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(InkCard)
+                                .padding(horizontal = 7.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("$label ", color = PaperDim, fontSize = 8.sp)
+                            Text(value, color = Paper, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
         }
     }
 }

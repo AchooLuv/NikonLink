@@ -60,9 +60,16 @@ import kotlinx.coroutines.launch
 private enum class CloudSort(val label: String) { DATE("最新"), AUTHOR("作者"), NAME("名称"), FAVORITE("收藏") }
 
 /** Survives tab switches so covers, scroll and favourites do not flash. */
-private object CloudUiCache {
+internal object CloudUiCache {
     val covers = mutableStateMapOf<String, Bitmap>()
     val favorites = mutableStateOf<List<String>>(emptyList())
+
+    fun toggleFavorite(context: android.content.Context, id: String) {
+        val current = favorites.value
+        val updated = if (id in current) current - id else listOf(id) + current
+        favorites.value = updated
+        CloudCatalog.saveFavoriteOrder(context, updated)
+    }
 }
 
 @Composable
@@ -80,10 +87,7 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
         CloudUiCache.favorites.value = CloudCatalog.loadFavoriteOrder(context)
     }
     fun toggleFavorite(id: String) {
-        val current = CloudUiCache.favorites.value
-        val updated = if (id in current) current - id else listOf(id) + current
-        CloudUiCache.favorites.value = updated
-        CloudCatalog.saveFavoriteOrder(context, updated)
+        CloudUiCache.toggleFavorite(context, id)
     }
 
     LaunchedEffect(Unit) {
@@ -111,12 +115,16 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
 
     val visible = remember(recipes, query, sort, favorites) {
         val filtered = if (query.isBlank()) recipes else recipes.filter {
-            it.name.contains(query, true) || it.author.contains(query, true)
+            // Keep matching the original full name so searching by author or by
+            // the old "name by author" string still works.
+            it.name.contains(query, true) ||
+                it.displayName.contains(query, true) ||
+                it.author.contains(query, true)
         }
         when (sort) {
             CloudSort.DATE -> filtered.sortedByDescending { it.date }
             CloudSort.AUTHOR -> filtered.sortedBy { it.author.lowercase() }
-            CloudSort.NAME -> filtered.sortedBy { it.name.lowercase() }
+            CloudSort.NAME -> filtered.sortedBy { it.displayName.lowercase() }
             CloudSort.FAVORITE -> filtered
                 .filter { it.id in favorites }
                 .sortedBy { favorites.indexOf(it.id) }
@@ -268,7 +276,7 @@ private fun CloudRow(
             if (cover != null) {
                 Image(
                     bitmap = cover.asImageBitmap(),
-                    contentDescription = recipe.name,
+                    contentDescription = recipe.displayName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -276,7 +284,7 @@ private fun CloudRow(
         }
         Spacer(Modifier.size(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(recipe.name, color = Paper, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(recipe.displayName, color = Paper, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
             Text(
                 "${recipe.author} · ${recipe.date}",

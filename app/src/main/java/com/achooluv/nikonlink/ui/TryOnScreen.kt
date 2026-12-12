@@ -77,18 +77,18 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
     }
     var photos by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
     var photosLoaded by remember { mutableStateOf(false) }
-    var params by remember { mutableStateOf(recipe.params) }
-    var paramsReady by remember { mutableStateOf(params.isNotEmpty()) }
-    var paramsError by remember { mutableStateOf<String?>(null) }
-    val filtered = remember { mutableStateMapOf<String, Bitmap>() }
-    val originals = remember { mutableStateMapOf<String, Bitmap>() }
-    var showOriginal by remember { mutableStateOf(false) }
+    var params by remember(recipe.id) { mutableStateOf(recipe.params) }
+    var paramsReady by remember(recipe.id) { mutableStateOf(recipe.params.isNotEmpty()) }
+    var paramsError by remember(recipe.id) { mutableStateOf<String?>(null) }
+    val filtered = remember(recipe.id) { mutableStateMapOf<String, Bitmap>() }
+    val originals = remember(recipe.id) { mutableStateMapOf<String, Bitmap>() }
+    var showOriginal by remember(recipe.id) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val pagerState = rememberPagerState(pageCount = { photos.size })
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     LaunchedEffect(Unit) { if (!granted) permissionLauncher.launch(permission) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(recipe.id) {
         if (!paramsReady) {
             try {
                 val fetched = CloudCatalog.fetchParams(recipe.id)
@@ -140,7 +140,7 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
         }
         photosLoaded = true
     }
-    LaunchedEffect(pagerState.currentPage, photos, paramsReady) {
+    LaunchedEffect(recipe.id, pagerState.currentPage, photos, paramsReady, params) {
         if (photos.isEmpty() || !paramsReady) return@LaunchedEffect
         for (index in (pagerState.currentPage - 1)..(pagerState.currentPage + 1)) {
             if (index !in photos.indices) continue
@@ -171,7 +171,7 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(recipe.name, color = Paper, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(recipe.displayName, color = Paper, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     if (photos.isNotEmpty()) "${pagerState.currentPage + 1}/${photos.size} · ${recipe.author}" else recipe.author,
                     color = PaperDim, fontSize = 11.sp,

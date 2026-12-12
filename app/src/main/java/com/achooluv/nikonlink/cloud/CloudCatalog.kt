@@ -18,7 +18,11 @@ data class CloudRecipe(
     val date: String,
     val coverUrl: String,
     val params: Map<String, String>,
-)
+) {
+    /** UI title without the "by author" suffix; [name] stays intact for search. */
+    val displayName: String
+        get() = name.substringBeforeLast(" by ", name).trim().ifBlank { name.trim() }
+}
 
 /** In-memory catalogue so switching tabs never re-downloads. */
 object CloudCache {
