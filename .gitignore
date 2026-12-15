@@ -1,0 +1,29 @@
+# Gradle
+.gradle/
+build/
+local.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Android
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+output.json
+
+# App artifacts
+app/release/
+
+# Signing material — never commit keystores, passwords, or local signing config
+keystore/
+*.jks
+*.keystore
+*.p12
+keystore.properties
+signing.properties

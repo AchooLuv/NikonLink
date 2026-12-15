@@ -1,0 +1,100 @@
+# 技术实现
+
+[← 返回 README](../README.md)
+
+- **PTP/IP（ISO 15740 over TCP，端口 15740）**：双 TCP 连接（命令/数据 + 事件），`Init_Command_Request/Ack`、`Init_Event_Request/Ack` 握手，`OpenSession` 后执行 PTP 事务
+- 用到的操作：`GetDeviceInfo`、`GetStorageIDs`、`GetObjectHandles`、`GetObjectInfo`、`GetThumb`、`GetPartialObject`，以及尼康厂商操作（配对、快门、事件队列、大缩略图，详见下表）
+- **流式传输**：按 PTP 包长度从 socket 直接读入 256 KiB 缓冲并写入 `RandomAccessFile`，单文件内存占用与文件大小无关
+- **STA 发现**：按每个 Wi-Fi 网络分别绑定 socket 工厂，32 路并发探测 `15740` 端口，失败可手动指定 IP；AP 模式则用 `WifiNetworkSpecifier` 加入相机热点
+- **断点续传**：`.part` 文件 + `GetPartialObject(handle, offset, chunk)`，分块可在设置选 1 / 2 / 4 / 8 MiB（默认 4 MiB），恢复时按 `.part` 长度定位
+- **稳定性**：`TCP_NODELAY`、4 MiB 接收缓冲、心跳（默认 15 s，可调）、事件线程监测断链、指数退避重连、前台服务保活
+- **UI**：Jetpack Compose + Material 3，尼康黄（`#FDE804`）单一强调色，深色底；R8 收缩后整包约 2.9 MB
+
+### 已验证的尼康厂商指令（Z50II，固件 C 1.11）
+
+配对、快门与取景均通过 PTP/IP 的厂商操作完成，参数以 libgphoto2 的
+[`ptp.h`](https://github.com/gphoto/libgphoto2/blob/master/camlibs/ptp2/ptp.h) 为准：
+
+| 指令 / 事件 | 参数 | 作用 | 状态 |
+|---|---|---|---|
+| `0x9439` | 9 / 13 | 进入 / 退出智能设备配对模式 | ✅ |
+| `0x952B` | 无 | 读取一次性配对码 | ✅ |
+| `0x935A` | `0x2001`（OK）/ `0x2002`（失败） | 完成配对，相机保存网络 | ✅ |
+| `0x9201` | 无 | StartLiveView | ✅ 返回 OK |
+| `0x90C2` | 1=交给主机 / 0=交还机身 | ChangeCameraMode | ✅ |
+| `0x9202` | 无 | EndLiveView（**不是** DeviceReady） | ✅ |
+| `0x9203` | 无 | GetLiveViewImage（老机型取帧） | 兜底（Z50II 回 `0xA00B`） |
+| `0x9428` | 无 | GetLiveViewImageEx（Z 系取帧） | ✅ 实测 33 KB/帧 |
+| `0x9435` | 1=主机控制 / 0=退出 | ChangeApplicationMode | ✅ 遥控写入门 |
+| `0xD1AC` / `0xD1BC` | u8 | 取景尺寸 / 压缩档 | ✅ |
+| `0x90C7` | 无 | GetEvent：相机事件队列 | ✅ 见下方事件格式 |
+| 事件 `0xC101` | param1=句柄 | ObjectAddedInSDRAM | ✅ 遥控照片句柄来源 |
+| 事件 `0x4002` | param1=句柄 | ObjectAdded（卡） | ✅ 存卡照片句柄来源 |
+| 事件 `0x400D` | param1=句柄 | ObjectAdded 变体（事件队列） | ✅ 遥控照片兜底 |
+| `0x9207` | `0xFFFFFFFF`=不 AF / `0xFFFFFFFE`=先 AF；`0`=卡 / `1`=SDRAM | InitiateCaptureRecInMedia（快门） | ✅ 实测存卡成功 |
+| `0x90C8` | 无 | DeviceReady | ✅ |
+| `0x90C0` | `0xFFFFFFFF` | InitiateCaptureRecInSdram（快门备用路径） | ✅ |
+| `0x9209` | 无 | 厂商存储 ID（拍摄前快照含 SDRAM） | ✅ |
+| `0x90C1` | 无 | AfDrive（AF-ON） | ✅ |
+| `0x9205` | x, y | ChangeAfArea（点选对焦，1024×768 坐标） | ✅ |
+| `0x5010` | s16 | 曝光补偿（1/1000 EV，±5 EV，1/3 档枚举） | ✅ |
+| `0x5005` | u16 | 白平衡（2 自动 / 4 晴天 / 5 荧光 / 6 白炽 / 7 闪光 / 0x8010 阴天 / 0x8011 阴影 / 0x8012 色温 / 0x8013 预设） | ✅ |
+| `0x5013` | u16 | 驱动模式（1 单张 / 2 连拍） | ✅ |
+| `0x100B` | 句柄 | DeleteObject（删除卡上文件） | ✅ |
+| `0x1014` / `0x1015` | 属性码 | GetDevicePropDesc / GetDevicePropValue | ✅ 读参数与可写性 |
+| `0x1016` | 属性码 + data-out | SetDevicePropValue（`0xD1A6` 取景选择器 = 0；参数控制同用） | ✅ |
+| `0x9407` / `0x9408` | 3/0；无 | 「发送到智能设备」队列锁定 / 读取 | ✅ |
+| `0x90C4` | 句柄 | 大缩略图（约 1600×1200） | ✅ |
+
+**事件格式**：`0x90C7` 返回 `u16 事件数` + 每条 6 字节（`u16 code` + `u32 param1`）；
+`0xC101`/`0x4002` 的 param1 就是新照片的对象句柄，**不会**出现在 `GetObjectHandles` 里；事件队列里的 `0x400D` 实测也是 SDRAM 新对象，客户端会把最后一个事件句柄作为兜底。
+
+PTP 数据类型码：`0x0001/0x0002` = INT8/UINT8，`0x0003/0x0004` = INT16/UINT16，
+`0x0005/0x0006` = INT32/UINT32；解析有符号属性时需按 INT 类型做符号扩展（曝光补偿是 s16）。
+`0x500D` 在 M 挡描述符会显示 Get/Set，但写入仍返回 `0x201C`，快门保持只读。
+
+**取景（Z50II 固件 C 1.11 已打通）**：`0x9435(1)` → `0x90C2(1)` → `0xD1A6=0` →
+`0x9201` → 轮询 `0x90C8` 至就绪（上限 2 s）→ 循环 `0x9428` 取帧（实测 10–13 fps，单帧约 33 KB）；
+`0x9428` 被拒时回落 `0x9203`。默认画质档为 `size=2`（VGA）+ Basic，切到标准 / 高画质使用 `size=3`（XGA）。退出时 `0x9202` + `0x90C2(0)` 还机身自由。
+单帧载荷可能是「display-info 头 + JPEG」，客户端从 `FF D8 FF` 起截取。
+
+**取景画质**：`0xD1AC` 取景尺寸（2 = VGA，3 = XGA）、`0xD1BC` 压缩（0 = Basic，4 = Fine），
+可在取景过程中改写，下一帧生效；界面三档映射为 流畅 = VGA + Basic、标准 = XGA + Basic、高画质 = XGA + Fine。
+
+**间隔拍摄**：客户端定时循环 `0x9207`，间隔与张数在本地控制，不新增指令；拍摄期间同样暂停取帧，
+离开遥控页会取消序列。
+
+**参数读写（Z50II 固件 C 1.11 实测）**：`0x500E` 挡位（1=M / 2=AUTO / 3=A / 4=S / 5=P）、
+`0x5007` 光圈（f×100）、`0x500F` ISO 可写；`0x500D` 快门**只读**，单位是 **0.1 ms**（80 → 8 ms → 1/125）；
+`0x5008` 焦段只读（光学变焦）。
+写参数用 `0x1016 SetDevicePropValue`，写入后间隔约 450 ms 再回读，避免读回旧值。
+只读属性在界面上置灰；AUTO/P 等自动挡下相机会把光圈、ISO 报告为不可写。
+遥控页每 2.5 秒单次读取上述属性（5 个事务），保持 OSD 与机身拨盘一致。
+**注意**：M 挡下曝光补偿只影响测光显示，不改变曝光值（机身行为），界面会将该项置灰并提示。
+
+官方取景支持列表（NX Tether）：Z9 / Z8 / Z7II / Z7 / Z6III / Z6II / Z6 / Z5II / Z5IIC / Z50II / Z30 / Zf / ZR / D6 / D780；
+不支持：Z5 / Z50 / Zfc。
+
+配对后相机改由本机身份（`NikonLink (Android)`）识别，无需每次重走连接向导。
+
+## 构建
+
+```bash
+# JDK 17 + Android SDK 35
+./gradlew :app:assembleRelease \
+  -PkeystoreProperties=/absolute/path/to/keystore.properties   # 产物：app/build/outputs/apk/release/app-release.apk
+./gradlew :app:testDebugUnitTest    # 49 项测试，含进程内假相机的 PTP/IP 回环测试
+```
+
+发布签名材料**不在仓库内**。签名密钥、口令与 `keystore.properties` 由维护者在仓库外保管，通过
+`-PkeystoreProperties=/absolute/path/to/keystore.properties`、环境变量
+`NIKONLINK_KEYSTORE_PROPERTIES`，或未纳入 Git 的根目录 `keystore.properties` 提供给构建。
+缺少发布签名时，`assembleRelease` 会直接失败，不会生成未签名发布包；debug 构建不需要这些信息。
+
+当前发布证书 SHA-256 指纹：
+`2B:3A:7D:D7:A4:5F:68:2D:BE:E3:01:C2:8E:C0:4A:4A:59:49:F6:A8:9D:3D:68:78:B3:24:98:30:BC:0D:EE:60`
+v0.7.0 起使用新的发布签名密钥；v0.6.9 及更早版本的旧发布密钥已停用，不应再用于签名或分发。
+
+## 协议致谢
+
+PTP/IP 传输与尼康厂商操作的细节参考了开源项目 [AeroShutter](https://github.com/subhashraveendran/aero-shutter)（MIT），本项目以自己的 Kotlin 实现重写。PTP 基础协议见 ISO 15740。
