@@ -1,38 +1,6 @@
 package com.achooluv.nikonlink.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.achooluv.nikonlink.data.ConnectMode
-
+/** One numbered instruction inside the usage guide. */
 data class TutorialStep(
     val index: Int,
     val title: String,
@@ -45,7 +13,50 @@ data class TutorialSection(
     val steps: List<TutorialStep>,
 )
 
-/** Camera-side instructions for Wi-Fi access point mode (camera hosts the network). */
+/** Compact three-step card at the top of Settings → 使用方式 (camera hotspot). */
+val threeStepAp = listOf(
+    TutorialStep(
+        1,
+        "相机打开 Wi-Fi",
+        "MENU → 网络菜单 → 连接至智能设备 → Wi-Fi 连接 → 建立 Wi-Fi 连接。\n" +
+            "Z6II / Z6 / Z7 / Z7II / Z30 / Zfc 在设定菜单（或网络菜单）里，Z50II / Z8 / Z9 在「网络菜单 → 连接至智能设备」。",
+    ),
+    TutorialStep(
+        2,
+        "手机连上相机热点",
+        "在系统 Wi-Fi 里选择相机屏幕显示的 NIKON_ 网络并输入 8 位密码；" +
+            "提示「无法访问互联网」时选「保持连接」。也可以在连接页「手动 SSID」里让 App 代连。",
+    ),
+    TutorialStep(
+        3,
+        "回到 App 点连接",
+        "打开 NikonLink → 连接 → 点「连接相机」，看到相机型号、电量和存储卡即成功；" +
+            "之后可以在底部「浏览」下载照片，或切到「遥控」实时取景拍摄。",
+        code = "NIKON_Z50II_12345678 / 12345678",
+    ),
+)
+
+/** Compact three-step card for Wi-Fi station mode (camera and phone share a router). */
+val threeStepSta = listOf(
+    TutorialStep(
+        1,
+        "相机加入路由器",
+        "相机：网络菜单 → 连接至智能设备 → Wi-Fi 连接（STA 模式）→ 创建配置文件，" +
+            "选择家里的路由器并输入密码，TCP/IP 选「自动获得」。",
+    ),
+    TutorialStep(
+        2,
+        "手机连同一个 Wi-Fi",
+        "手机连同一个路由器（也可以用手机热点，让相机连上热点）；不需要连相机的 NIKON_ 热点，手机仍可上网。",
+    ),
+    TutorialStep(
+        3,
+        "回 App 扫描并连接",
+        "设置页把模式切到「同一 Wi-Fi」→ 连接页点「扫描并连接」；找不到时用「手动 IP」填相机屏幕显示的局域网地址。",
+    ),
+)
+
+/** Detailed stability / troubleshooting notes for AP mode (collapsible in the guide). */
 val tutorialSectionsAp = listOf(
     TutorialSection(
         title = "第一次连接",
@@ -74,7 +85,7 @@ val tutorialSectionsAp = listOf(
             TutorialStep(
                 4,
                 "在 App 里点连接",
-                "App 会自动探测相机的 PTP/IP 服务（默认 192.168.1.1:15740），握手成功后即可看到相机型号、电量与存储卡。",
+                "App 会直接拨号相机的 PTP/IP 服务（默认 192.168.1.1:15740），握手成功后即可看到相机型号、电量与存储卡。",
             ),
         ),
     ),
@@ -121,7 +132,7 @@ val tutorialSectionsAp = listOf(
     ),
 )
 
-/** Instructions for Wi-Fi station mode: camera and phone share a router. */
+/** Detailed notes for STA mode (collapsible in the guide). */
 val tutorialSectionsSta = listOf(
     TutorialSection(
         title = "第一次连接",
@@ -195,128 +206,3 @@ val tutorialSectionsSta = listOf(
         ),
     ),
 )
-
-@Composable
-fun TutorialScreen(initialMode: ConnectMode, onDismiss: () -> Unit) {
-    // The tutorial is documentation: it opens on the connect page's mode, but
-    // switching tabs here must not change the app's connection mode.
-    var mode by remember(initialMode) { mutableStateOf(initialMode) }
-    val sections = if (mode == ConnectMode.AP) tutorialSectionsAp else tutorialSectionsSta
-
-    Surface(Modifier.fillMaxSize(), color = Ink) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            // Fixed header: never scrolls away, never lets content slide under the status bar.
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("连接教程", color = Paper, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        if (mode == ConnectMode.AP) {
-                            "相机热点：手机直接连相机"
-                        } else {
-                            "同一 Wi-Fi：相机与手机都连路由器"
-                        },
-                        color = NikonLinkTheme.colors.dim,
-                        fontSize = 12.sp,
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = PaperDim)
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            ModeSelectorRow(
-                mode = mode,
-                onChange = { mode = it },
-                modifier = Modifier.padding(horizontal = 20.dp),
-            )
-
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 32.dp),
-            ) {
-                item {
-                    Text(
-                        if (mode == ConnectMode.AP) {
-                            "照着做一遍，之后每次只需在 App 里点一次「连接相机」。"
-                        } else {
-                            "相机加入家里的路由器后，手机在同一 Wi-Fi 下就能连上它，而且还能正常上网。"
-                        },
-                        color = NikonLinkTheme.colors.dim,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                    )
-                    Spacer(Modifier.height(18.dp))
-                }
-
-                sections.forEach { section ->
-                    item { SectionTitle(section.title) }
-                    item { Spacer(Modifier.height(10.dp)) }
-                    items(section.steps) { step -> TutorialRow(step) }
-                    item { Spacer(Modifier.height(18.dp)) }
-                }
-
-                item {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, NikonYellowDim, RoundedCornerShape(16.dp))
-                            .padding(16.dp),
-                    ) {
-                        Column {
-                            Text("小提示", color = NikonYellow, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "JPEG 用来预览，RAW（NEF）会原样下载、不在 App 内解码；" +
-                                    "视频和 RAW 都支持断点续传，中断后点同一个文件会接着传。",
-                                color = PaperDim,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TutorialRow(step: TutorialStep) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
-        Box(
-            Modifier
-                .height(22.dp)
-                .background(NikonYellow, RoundedCornerShape(11.dp))
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                step.index.toString(),
-                color = androidx.compose.ui.graphics.Color(0xFF161200),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        Column(Modifier.padding(start = 12.dp)) {
-            Text(step.title, color = Paper, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            Text(step.body, color = PaperDim, fontSize = 12.sp, lineHeight = 18.sp)
-            if (step.code != null) {
-                Spacer(Modifier.height(8.dp))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Ink, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    Mono(step.code, color = Mint, size = 12)
-                }
-            }
-        }
-    }
-}

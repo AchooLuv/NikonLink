@@ -40,7 +40,7 @@ fun NikonCard(
     val colors = NikonLinkTheme.colors
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         color = colors.card,
         border = androidx.compose.foundation.BorderStroke(1.dp, colors.line),
     ) {

@@ -98,6 +98,15 @@ Z 6II 在 `GetDeviceInfo` 中上报型号 `Z 6_2`（Z 7II 为 `Z 7_2`），App �
 **相对重连的已知外部因素**：断开后 EXPEED 6 机身可能自动关闭热点，此时需在相机上重新进入
 「连接至智能设备 → Wi-Fi 连接 → 建立 Wi-Fi 连接」；SnapBridge 后台占用也会让新会话被拒。
 
+**传输与能耗优化**：
+
+- 命令通道输入加 256 KiB 缓冲，数据拷贝改用 1 MiB 缓冲；下载块大小可选 1 / 2 / 4 / 8 / 16 MiB（相机拒绝时自动减半）。
+- 每块日志记录耗时与 MiB/s（`下载块 16384 KiB 用时 … → … MiB/s`），便于判断瓶颈在机身还是客户端。
+- Wi-Fi 锁分两级：空闲连接用 `WIFI_MODE_FULL`，只在下载或遥控取景期间升级为 `WIFI_MODE_FULL_LOW_LATENCY`。
+- 取景帧率每 5 秒记录一次（fps / kbps / 档位）；自动画质（`AdaptivePreviewController`）按单帧耗时和字节数快速降档、稳定后缓慢升档。
+- 下载进行时暂停取景帧请求与参数轮询；下载、取景期间跳过额外心跳；后台心跳间隔加倍（`setAppInForeground`）。
+- 切到其他栏目或息屏时停止取景与参数刷新，并恢复普通 Wi-Fi 锁；屏幕常亮只在下载或遥控栏可见时保持。
+
 **压缩 JPG（即时分享）**：在手机上把静帧缩到长边 1920px 并按质量 85 重编码为 JPG。JPG 先完整下载再压缩；
 RAW+JPG 同拍只保留 JPG 再压缩；只有 RAW 时使用相机内嵌大预览（`0x90C4 GetLargeThumb`，本身不超过 1920px 就
 原样保存，超出则先缩小）；视频始终下载原文件。导入记录按画质分开存（`handle:size` 为原图，
@@ -114,7 +123,7 @@ RAW+JPG 同拍只保留 JPG 再压缩；只有 RAW 时使用相机内嵌大预�
 # JDK 17 + Android SDK 35
 ./gradlew :app:assembleRelease \
   -PkeystoreProperties=/absolute/path/to/keystore.properties   # 产物：app/build/outputs/apk/release/app-release.apk
-./gradlew :app:testDebugUnitTest    # 63 项测试，含进程内假相机的 PTP/IP 回环测试
+./gradlew :app:testDebugUnitTest    # 68 项测试，含进程内假相机的 PTP/IP 回环测试
 ```
 
 发布签名材料**不在仓库内**。签名密钥、口令与 `keystore.properties` 由维护者在仓库外保管，通过

@@ -11,12 +11,12 @@ import androidx.compose.ui.graphics.Color
 val NikonYellow = Color(0xFFFDE804)
 val NikonYellowDim = Color(0xFF6D6402)
 
-val Ink = Color(0xFF0B0B0C)
-val InkRaised = Color(0xFF141416)
-val InkCard = Color(0xFF1A1A1D)
-val InkLine = Color(0xFF2A2A2E)
-val Paper = Color(0xFFF4F1E8)
-val PaperDim = Color(0xFF9A968A)
+val Ink = Color(0xFF09090A)
+val InkRaised = Color(0xFF131315)
+val InkCard = Color(0xFF1A1A1E)
+val InkLine = Color(0xFF2C2C33)
+val Paper = Color(0xFFF5F2E9)
+val PaperDim = Color(0xFFA09C91)
 val Mint = Color(0xFF6FE0A8)
 val Ember = Color(0xFFFF7A6B)
 

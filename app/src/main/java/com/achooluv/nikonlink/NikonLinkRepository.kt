@@ -7,6 +7,7 @@ import com.achooluv.nikonlink.camera.CameraFile
 import com.achooluv.nikonlink.camera.CameraIdentity
 import com.achooluv.nikonlink.camera.CameraProfile
 import com.achooluv.nikonlink.camera.FileKind
+import com.achooluv.nikonlink.data.AdaptivePreviewController
 import com.achooluv.nikonlink.data.ConnectMode
 import com.achooluv.nikonlink.data.SettingsStore
 import com.achooluv.nikonlink.data.TransferQuality
@@ -429,9 +430,28 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private val _liveView = MutableStateFlow(LiveViewState.Idle)
     val liveView: StateFlow<LiveViewState> = _liveView
 
+    /** Currently applied live-view quality (0 流畅 / 1 标准 / 2 高画质). */
+    private val _previewLevel = MutableStateFlow(0)
+    val previewLevel: StateFlow<Int> = _previewLevel
+
+    /** Level picked by [AdaptivePreviewController] while auto quality is on. */
+    @Volatile
+    private var autoPreviewLevel = 0
+
     private var liveViewJob: Job? = null
     private var paramJob: Job? = null
     private var remoteStartJob: Job? = null
+
+    /** False while the app is backgrounded: heartbeat interval is relaxed then. */
+    @Volatile
+    private var appInForeground = true
+
+    fun setAppInForeground(value: Boolean) {
+        if (appInForeground == value) return
+        appInForeground = value
+        // Re-arm the heartbeat with the foreground/background interval.
+        if (_state.value is ConnState.Connected) restartKeepAlive()
+    }
 
     /** A release holds the command channel; frames resume right after it. */
     @Volatile
@@ -519,6 +539,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
             return
         }
         if (remoteStartJob?.isActive == true) return
+        // Live view is the most latency-sensitive phase: upgrade the Wi-Fi lock
+        // now and start the auto preset at the fast level so the first frame lands
+        // quickly, then let the controller climb if the link can afford it.
+        wifi.acquireLock(lowLatency = true)
+        if (settings.liveViewAuto.value) autoPreviewLevel = 0
         remoteStartJob = scope.launch {
             try {
                 _remote.value = RemoteState.Starting
@@ -586,11 +611,19 @@ class NikonLinkRepository private constructor(private val app: Application) {
         _liveView.value = LiveViewState.Idle
         _remoteInfo.value = null
         scope.launch {
-            start?.join()
-            runCatching { client.stopLiveView() }
-            runCatching { client.changeApplicationMode(0) }
-            runCatching { client.returnToCamera() }
-            _remote.value = RemoteState.Idle
+            try {
+                start?.join()
+                runCatching { client.stopLiveView() }
+                runCatching { client.changeApplicationMode(0) }
+                runCatching { client.returnToCamera() }
+            } finally {
+                _remote.value = RemoteState.Idle
+                // Drop back to the cheaper full-power lock once the viewfinder is
+                // gone (unless a transfer still needs low latency).
+                if (_state.value is ConnState.Connected) {
+                    wifi.acquireLock(lowLatency = _progress.value.active)
+                }
+            }
         }
     }
 
@@ -846,26 +879,50 @@ class NikonLinkRepository private constructor(private val app: Application) {
         }
     }
 
-    /** Applies the chosen preview size/compression (takes effect on the next frame). */
+    /** Quality actually applied right now: auto level when enabled, else manual. */
+    private fun effectiveLiveViewQuality(): Int =
+        (if (settings.liveViewAuto.value) autoPreviewLevel else settings.liveViewQuality.value)
+            .coerceIn(0, AdaptivePreviewController.MAX_LEVEL)
+
+    /** Toggles automatic live-view quality; enabling restarts from the fast level. */
+    fun setLiveViewAuto(enabled: Boolean) {
+        settings.setLiveViewAuto(enabled)
+        if (enabled) autoPreviewLevel = 0
+        applyLiveViewQuality()
+    }
+
+    /** True while the remote viewfinder is starting or running. */
+    private fun remoteActive(): Boolean =
+        _remote.value == RemoteState.Starting || _remote.value == RemoteState.Ready ||
+            liveViewJob?.isActive == true || remoteStartJob?.isActive == true
+
+    /** Applies the chosen (or automatic) preview size/compression for the next frame. */
     fun applyLiveViewQuality() {
         scope.launch(Dispatchers.IO) { applyLiveViewQualityBlocking() }
     }
 
     private suspend fun applyLiveViewQualityBlocking() = withContext(Dispatchers.IO) {
-        val q = settings.liveViewQuality.value
+        val q = effectiveLiveViewQuality()
+        _previewLevel.value = q
         val size = if (q == 0) 2 else 3
         val compression = if (q == 2) 4 else 0
         runCatching { client.writeProp(Ptp.PROP_LIVE_VIEW_IMAGE_SIZE, byteArrayOf(size.toByte())) }
         runCatching { client.writeProp(Ptp.PROP_LIVE_VIEW_IMAGE_COMPRESSION, byteArrayOf(compression.toByte())) }
-        Diagnostics.log("取景画质档位=$q (size=$size, compression=$compression)")
+        Diagnostics.log(
+            "取景画质档位=$q (size=$size, compression=$compression, " +
+                "${if (settings.liveViewAuto.value) "auto" else "manual"})",
+        )
     }
 
     private fun startParamRefresh() {
         paramJob?.cancel()
         paramJob = scope.launch {
             while (true) {
-                delay(2500)
-                if (liveViewPaused || captureInFlight) continue
+                // Each refresh is five transactions on the same command channel as
+                // the frames; 4 s keeps the OSD fresh while leaving the link to the
+                // viewfinder (and skipping entirely while bytes are moving).
+                delay(4000)
+                if (liveViewPaused || captureInFlight || _progress.value.active) continue
                 runCatching { refreshRemoteInfo(quiet = true) }
             }
         }
@@ -974,10 +1031,20 @@ class NikonLinkRepository private constructor(private val app: Application) {
             var lastError: String? = null
             var windowStart = System.currentTimeMillis()
             var windowFrames = 0
-            var slowStreak = 0
+            var windowBytes = 0L
+            val levelNames = listOf("流畅", "标准", "高画质")
+            var controller = AdaptivePreviewController(effectiveLiveViewQuality())
+            var lastAiLevel = controller.level
             while (true) {
                 if (liveViewPaused) {
                     delay(60)
+                    continue
+                }
+                // A running download (auto-pull, or a batch still draining) shares the
+                // single command channel; pause the viewfinder rather than queueing
+                // frames behind multi-megabyte chunks.
+                if (_progress.value.active) {
+                    delay(250)
                     continue
                 }
                 val frameStarted = System.currentTimeMillis()
@@ -996,32 +1063,46 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 if (jpeg != null) {
                     frames++
                     failures = 0
-                    // A slow link plus Fine-quality frames (>100 KB) blocks every other
-                    // command behind the transfer, so drop quality by one step.
-                    if (frameElapsed > 2200) slowStreak++ else slowStreak = 0
-                    if (slowStreak >= 2) {
-                        slowStreak = 0
-                        val q = settings.liveViewQuality.value
-                        if (q > 0) {
-                            settings.setLiveViewQuality(q - 1)
+                    val now = System.currentTimeMillis()
+                    if (settings.liveViewAuto.value) {
+                        val current = effectiveLiveViewQuality()
+                        if (lastAiLevel != current) {
+                            // A manual pick or toggle changed the preset: restart the
+                            // controller from the effective level, not stale history.
+                            controller = AdaptivePreviewController(current)
+                            lastAiLevel = current
+                        }
+                        val next = controller.onFrame(frameElapsed, jpeg.size, now)
+                        if (next != current) {
+                            autoPreviewLevel = next
+                            lastAiLevel = next
                             applyLiveViewQualityBlocking()
-                            _captureNote.value =
-                                "链路较慢，取景画质已降到 " + listOf("流畅", "标准", "高画质")[q - 1]
-                            Diagnostics.log("自动降画质 -> ${q - 1}（单帧 ${frameElapsed}ms）")
+                            Diagnostics.log(
+                                "自动取景画质 ${levelNames[current]} → ${levelNames[next]}" +
+                                    "（单帧 ${frameElapsed}ms / ${jpeg.size / 1024}KB）",
+                            )
                         }
                     }
                     _preview.value = jpeg
                     if (frames == 1) {
                         _liveView.value = LiveViewState.Running
-                        Diagnostics.log("取景首帧 ${jpeg.size} 字节")
+                        Diagnostics.log("取景首帧 ${jpeg.size} 字节（${levelNames[effectiveLiveViewQuality()]}）")
                     }
                     windowFrames++
-                    val now = System.currentTimeMillis()
+                    windowBytes += jpeg.size
                     if (now - windowStart >= 5000) {
-                        val fps = windowFrames * 1000.0 / (now - windowStart)
-                        Diagnostics.log("取景帧率 %.1f fps（%d 帧 / %d ms）".format(fps, windowFrames, now - windowStart))
+                        val elapsed = (now - windowStart).coerceAtLeast(1)
+                        val fps = windowFrames * 1000.0 / elapsed
+                        val kbps = windowBytes * 8.0 / elapsed
+                        Diagnostics.log(
+                            "取景帧率 %.1f fps · %.0f kbps · 档位=%s%s".format(
+                                fps, kbps, levelNames[effectiveLiveViewQuality()],
+                                if (settings.liveViewAuto.value) "(自动)" else "",
+                            ),
+                        )
                         windowStart = now
                         windowFrames = 0
+                        windowBytes = 0L
                     }
                 } else {
                     failures++
@@ -1035,7 +1116,9 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     delay(150)
                     continue
                 }
-                delay(40)
+                // A small pacing gap caps the request rate (~20 fps) so the loop
+                // does not hammer the camera or keep the CPU/radio hot.
+                delay(30)
             }
         }
     }
@@ -1236,8 +1319,9 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 client.connect(resolved)
                 // Hold the Wi-Fi radio for the life of the session: without this,
                 // Doze/screen-off lets the link sleep and the body keeps the old
-                // session, so reconnects fail until Wi-Fi is toggled.
-                wifi.acquireLock()
+                // session, so reconnects fail until Wi-Fi is toggled. Idle sessions
+                // use the cheaper full-power lock; remote view / transfers upgrade it.
+                wifi.acquireLock(lowLatency = false)
                 _eventsSupported.value = client.eventsAvailable
 
                 _state.value = ConnState.Connecting("正在读取相机信息…")
@@ -1426,14 +1510,20 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private fun startKeepAlive() {
         keepAliveJob?.cancel()
         if (!settings.keepAlive.value) return
-        val intervalMs = settings.keepAliveSeconds.value * 1000L
         keepAliveJob = scope.launch {
             while (true) {
-                delay(intervalMs)
                 if (_state.value !is ConnState.Connected) break
-                // A long exposure + noise reduction makes the body refuse everything
-                // for seconds; a heartbeat "failure" there is not a dead link.
-                if (captureInFlight) continue
+                // One long sleep per cycle instead of ticking every second: the job
+                // is re-armed when the interval or foreground state changes.
+                // Backgrounded apps ping half as often.
+                val base = settings.keepAliveSeconds.value.coerceAtLeast(5) * 1000L
+                delay(if (appInForeground) base else base * 2)
+                if (_state.value !is ConnState.Connected) break
+                // Active view/transfers are already real traffic, so an extra
+                // heartbeat would just queue behind frames or steal bandwidth.
+                // A long exposure + noise reduction also makes the body refuse
+                // everything for seconds; that is not a dead link.
+                if (captureInFlight || _progress.value.active || remoteActive()) continue
                 val failure = runCatching { client.keepAlive() }.exceptionOrNull()
                 if (failure != null) {
                     handleLinkLost(failure)
@@ -1541,7 +1631,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     continue
                 }
                 client.connect(host)
-                wifi.acquireLock()
+                wifi.acquireLock(lowLatency = false)
                 currentHost = host
 
                 val info = client.deviceInfo()
@@ -1909,55 +1999,65 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private fun startQueueWorker() {
         if (queueWorker?.isActive == true) return
         queueWorker = scope.launch {
-            downloadMutex.withLock {
-                val chunk = settings.chunkSize.value
-                val partial = _profile.value?.supportsPartialObject ?: true
-                while (true) {
-                    // Process the queue in order, batching adjacent entries that share
-                    // the same quality so toggling quality never re-labels a transfer
-                    // that was already queued under the other mode.
-                    val batchEntries = synchronized(pendingLock) {
-                        if (pendingFiles.isEmpty()) {
-                            emptyList()
-                        } else {
-                            val quality = pendingFiles.first().quality
-                            val taken = pendingFiles.takeWhile { it.quality == quality }
-                            repeat(taken.size) { pendingFiles.removeFirst() }
-                            taken
-                        }
-                    }
-                    if (batchEntries.isEmpty()) break
-                    val quality = batchEntries.first().quality
-                    val batch = batchEntries.map { it.file }
-                    val handleByName = batch.associate { it.name to it.handle }
-                    var lastDone = 0
-                    val result = runCatching {
-                        downloader.download(client, batch, chunk, partial, quality) { p ->
-                            if (!transferCancelled) _progress.value = p
-                            // Update "downloaded" badges as each file lands, not at batch end.
-                            if (p.doneCount > lastDone) {
-                                lastDone = p.doneCount
-                                handleByName[p.fileName]?.let { done ->
-                                    _transferHandles.value = _transferHandles.value - done
-                                }
-                                _importsVersion.value++
+            try {
+                downloadMutex.withLock {
+                    val chunk = settings.chunkSize.value
+                    val partial = _profile.value?.supportsPartialObject ?: true
+                    // Multi-MB transfers are latency-insensitive but bandwidth-hungry:
+                    // ask Wi-Fi for low-latency mode while bytes are moving.
+                    if (_state.value is ConnState.Connected) wifi.acquireLock(lowLatency = true)
+                    while (true) {
+                        // Process the queue in order, batching adjacent entries that share
+                        // the same quality so toggling quality never re-labels a transfer
+                        // that was already queued under the other mode.
+                        val batchEntries = synchronized(pendingLock) {
+                            if (pendingFiles.isEmpty()) {
+                                emptyList()
+                            } else {
+                                val quality = pendingFiles.first().quality
+                                val taken = pendingFiles.takeWhile { it.quality == quality }
+                                repeat(taken.size) { pendingFiles.removeFirst() }
+                                taken
                             }
                         }
-                    }.getOrNull()
-                    // Anything left (failed or cancelled) stops showing the indicator.
-                    _transferHandles.value = _transferHandles.value - batch.map { it.handle }.toSet()
-                    if (result != null) {
-                        if (result.failed.isNotEmpty()) {
-                            _failedFiles.value = _failedFiles.value + result.failed
+                        if (batchEntries.isEmpty()) break
+                        val quality = batchEntries.first().quality
+                        val batch = batchEntries.map { it.file }
+                        val handleByName = batch.associate { it.name to it.handle }
+                        var lastDone = 0
+                        val result = runCatching {
+                            downloader.download(client, batch, chunk, partial, quality) { p ->
+                                if (!transferCancelled) _progress.value = p
+                                // Update "downloaded" badges as each file lands, not at batch end.
+                                if (p.doneCount > lastDone) {
+                                    lastDone = p.doneCount
+                                    handleByName[p.fileName]?.let { done ->
+                                        _transferHandles.value = _transferHandles.value - done
+                                    }
+                                    _importsVersion.value++
+                                }
+                            }
+                        }.getOrNull()
+                        // Anything left (failed or cancelled) stops showing the indicator.
+                        _transferHandles.value = _transferHandles.value - batch.map { it.handle }.toSet()
+                        if (result != null) {
+                            if (result.failed.isNotEmpty()) {
+                                _failedFiles.value = _failedFiles.value + result.failed
+                            }
+                            result.lastUri?.let { _lastUri.value = it }
+                        } else {
+                            _failedFiles.value = _failedFiles.value + batch
                         }
-                        result.lastUri?.let { _lastUri.value = it }
-                    } else {
-                        _failedFiles.value = _failedFiles.value + batch
+                        _importsVersion.value++
+                        refreshIdentityStorage()
                     }
-                    _importsVersion.value++
-                    refreshIdentityStorage()
+                    _progress.value = _progress.value.copy(active = false, message = "传输队列已完成")
                 }
-                _progress.value = _progress.value.copy(active = false, message = "传输队列已完成")
+            } finally {
+                // Back to the cheap idle lock (or keep low latency if remote view is on).
+                if (_state.value is ConnState.Connected) {
+                    wifi.acquireLock(lowLatency = remoteActive())
+                }
             }
         }
     }

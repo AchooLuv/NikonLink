@@ -29,25 +29,34 @@ class CameraWifi(private val context: Context) {
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
+    @Volatile
+    private var lockLowLatency = false
+
     /**
      * Keeps the Wi-Fi radio awake while a PTP session is open. Screen-off otherwise
      * lets the link sleep, the body keeps the stale session, and reconnects fail
-     * until the user toggles Wi-Fi.
+     * until the user toggles Wi-Fi. Low-latency mode is reserved for transfers and
+     * live view; idle sessions use the cheaper full-power lock.
      */
-    fun acquireLock() {
+    @Suppress("DEPRECATION")
+    fun acquireLock(lowLatency: Boolean = true) {
         val manager = context.getSystemService(WifiManager::class.java) ?: return
         runCatching {
-            val lock = wifiLock ?: manager.createWifiLock(
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
-                "NikonLink:ptp",
-            ).also { wifiLock = it }
-            if (!lock.isHeld) lock.acquire()
+            val existing = wifiLock
+            if (existing != null && existing.isHeld && lockLowLatency == lowLatency) return
+            existing?.let { if (it.isHeld) it.release() }
+            val mode = if (lowLatency) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL
+            val lock = manager.createWifiLock(mode, "NikonLink:ptp")
+            lock.acquire()
+            wifiLock = lock
+            lockLowLatency = lowLatency
         }
     }
 
     fun releaseLock() {
         runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
         wifiLock = null
+        lockLowLatency = false
     }
 
     /** SSID the phone is currently associated with, or null. */

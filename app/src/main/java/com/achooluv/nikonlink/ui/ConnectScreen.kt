@@ -70,7 +70,6 @@ import com.achooluv.nikonlink.data.SettingsStore
 @Composable
 fun ConnectScreen(
     repo: NikonLinkRepository,
-    onTutorial: () -> Unit,
     onRemote: () -> Unit,
 ) {
     val state by repo.state.collectAsStateWithLifecycle()
@@ -226,28 +225,26 @@ fun ConnectScreen(
 
             if (!connected) {
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = onTutorial,
-                        modifier = Modifier.weight(1f).height(46.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, NikonLinkTheme.colors.line),
-                    ) {
-                        Text("连接教程", color = Paper, fontSize = 13.sp)
-                    }
-                    OutlinedButton(
-                        onClick = { manualDialog = true },
-                        modifier = Modifier.weight(1f).height(46.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, NikonLinkTheme.colors.line),
-                    ) {
-                        Text(
-                            if (mode == ConnectMode.STA) "手动 IP" else "手动 SSID",
-                            color = Paper,
-                            fontSize = 13.sp,
-                        )
-                    }
+                OutlinedButton(
+                    onClick = { manualDialog = true },
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, NikonLinkTheme.colors.line),
+                ) {
+                    Text(
+                        if (mode == ConnectMode.STA) "手动 IP" else "手动 SSID",
+                        color = Paper,
+                        fontSize = 13.sp,
+                    )
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "三步连上相机教程在「设置 → 使用方式」",
+                    modifier = Modifier.fillMaxWidth(),
+                    color = NikonLinkTheme.colors.dim,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                )
             }
 
             if (state is ConnState.Error) {

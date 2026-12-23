@@ -228,9 +228,9 @@ class Downloader(
                             }
                         }
                     }
-                    // Reused across chunks: a fresh 256 KiB buffer per chunk would
-                    // churn the heap during long transfers.
-                    val copyBuffer = ByteArray(256 * 1024)
+                    // Reused across chunks: a fresh buffer per chunk would churn the
+                    // heap during long transfers. 1 MiB keeps write() calls large.
+                    val copyBuffer = ByteArray(1024 * 1024)
                     if (supportsPartial) {
                         raf.seek(fileBytes)
                         var chunk = chunkSize
@@ -239,6 +239,7 @@ class Downloader(
                             coroutineContext.ensureActive()
                             val want = minOf(chunk.toLong(), file.size - fileBytes).toInt()
                             var chunkRead = 0L
+                            val chunkStart = System.currentTimeMillis()
                             try {
                                 val written = client.downloadRange(file.handle, fileBytes, want) { input, count ->
                                     input.copyTo(rafOut, count, copyBuffer)
@@ -271,6 +272,14 @@ class Downloader(
                                 totalBytes += written
                                 tick()
                                 emit()
+                                val chunkMs = (System.currentTimeMillis() - chunkStart).coerceAtLeast(1)
+                                if (want >= 2 * 1024 * 1024 || chunkMs >= 1500) {
+                                    val mbps = written * 1000.0 / chunkMs / (1024 * 1024)
+                                    Diagnostics.log(
+                                        "下载块 ${want / 1024} KiB 用时 ${chunkMs} ms → %.2f MiB/s"
+                                            .format(mbps),
+                                    )
+                                }
                             } catch (e: PtpException) {
                                 // A rejected chunk can leave partial bytes behind: roll the
                                 // file back to the last committed offset before retrying.
@@ -445,7 +454,7 @@ class Downloader(
             ?: throw IOException("无法在相册中创建文件")
         try {
             resolver.openOutputStream(uri)?.use { out ->
-                part.inputStream().use { input -> input.copyTo(out, 256 * 1024) }
+                part.inputStream().buffered(1024 * 1024).use { input -> input.copyTo(out, 1024 * 1024) }
             } ?: throw IOException("无法写入相册")
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)

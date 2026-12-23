@@ -1,5 +1,6 @@
 package com.achooluv.nikonlink.ptp
 
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.net.InetSocketAddress
@@ -108,7 +109,9 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
 
             cmdSocket = command
             cmdOut = command.getOutputStream()
-            cmdInput = LeInput(command.getInputStream())
+            // Buffer the control channel so tiny packet headers / responses do not
+            // turn into one syscall each; large data phases bypass the buffer.
+            cmdInput = LeInput(BufferedInputStream(command.getInputStream(), 256 * 1024))
             evtSocket = event
             eventsAvailable = eventReady
             closed = false
@@ -175,6 +178,7 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
         keepAlive = true
         soTimeout = 45_000
         runCatching { receiveBufferSize = 4 shl 20 }
+        runCatching { sendBufferSize = 1 shl 20 }
     }
 
     /** Pause between the TCP handshake and the first PTP/IP packet (see [connect]). */
@@ -217,7 +221,7 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
     }
 
     private fun readEventLoop(socket: Socket) {
-        val input = LeInput(socket.getInputStream())
+        val input = LeInput(BufferedInputStream(socket.getInputStream(), 8 * 1024))
         val out = runCatching { socket.getOutputStream() }.getOrNull()
         try {
             while (!closed) {

@@ -5,8 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -29,11 +32,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +49,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -76,16 +83,19 @@ import com.achooluv.nikonlink.BuildConfig
 import com.achooluv.nikonlink.Diagnostics
 import com.achooluv.nikonlink.NikonLinkRepository
 import com.achooluv.nikonlink.camera.formatBytes
+import com.achooluv.nikonlink.data.ConnectMode
 import com.achooluv.nikonlink.data.SettingsStore
 import com.achooluv.nikonlink.data.TransferQuality
 import com.achooluv.nikonlink.update.UpdateChecker
 import com.achooluv.nikonlink.update.UpdateInfo
 import com.achooluv.nikonlink.update.UpdateManager
 
-/** The four detail pages settings drills into. */
+/** Detail pages settings drills into. */
 private enum class SettingsPage(val title: String) {
+    USAGE("使用方式"),
     TRANSPORT("传输"),
     CONNECTION("连接"),
+    CLOUD("云创"),
     STORAGE("存储"),
     DIAGNOSTICS("诊断"),
 }
@@ -103,6 +113,8 @@ fun SettingsScreen(repo: NikonLinkRepository) {
     val pairingNote by repo.pairingNote.collectAsStateWithLifecycle()
     val chunk by settings.chunkSize.collectAsStateWithLifecycle()
     val transferQuality by settings.transferQuality.collectAsStateWithLifecycle()
+    val cloudEnabled by settings.cloudEnabled.collectAsStateWithLifecycle()
+    val connectionMode by settings.mode.collectAsStateWithLifecycle()
     val eventsSupported by repo.eventsSupported.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
@@ -164,6 +176,8 @@ fun SettingsScreen(repo: NikonLinkRepository) {
             SettingsHome(
                 autoPull = autoPull,
                 chunk = chunk,
+                transferQuality = transferQuality,
+                cloudEnabled = cloudEnabled,
                 keepAlive = keepAlive,
                 keepAliveSeconds = keepAliveSeconds,
                 versionName = versionName,
@@ -187,6 +201,8 @@ fun SettingsScreen(repo: NikonLinkRepository) {
                 eventsSupported = eventsSupported,
                 chunk = chunk,
                 transferQuality = transferQuality,
+                cloudEnabled = cloudEnabled,
+                connectionMode = connectionMode,
                 keepAlive = keepAlive,
                 keepAliveSeconds = keepAliveSeconds,
                 rawThumbs = rawThumbs,
@@ -195,6 +211,7 @@ fun SettingsScreen(repo: NikonLinkRepository) {
                 onAutoPull = { repo.setAutoPull(it) },
                 onChunk = { settings.setChunkSize(it) },
                 onTransferQuality = { settings.setTransferQuality(it) },
+                onCloudEnabled = { settings.setCloudEnabled(it) },
                 onKeepAlive = {
                     settings.setKeepAlive(it)
                     repo.restartKeepAlive()
@@ -299,6 +316,8 @@ fun SettingsScreen(repo: NikonLinkRepository) {
 private fun SettingsHome(
     autoPull: Boolean,
     chunk: Int,
+    transferQuality: TransferQuality,
+    cloudEnabled: Boolean,
     keepAlive: Boolean,
     keepAliveSeconds: Int,
     versionName: String,
@@ -325,8 +344,15 @@ private fun SettingsHome(
             Spacer(Modifier.height(18.dp))
             NikonCard(contentPadding = 6) {
                 SettingsRow(
+                    title = "使用方式",
+                    value = "三步连上相机",
+                    onClick = { onOpen(SettingsPage.USAGE) },
+                )
+                RowDivider()
+                SettingsRow(
                     title = "传输",
-                    value = "自动拉取${if (autoPull) "开" else "关"} · ${SettingsStore.chunkLabel(chunk)}",
+                    value = "自动拉取${if (autoPull) "开" else "关"} · " +
+                        if (transferQuality == TransferQuality.COMPRESSED) "压缩 JPG" else SettingsStore.chunkLabel(chunk),
                     onClick = { onOpen(SettingsPage.TRANSPORT) },
                 )
                 RowDivider()
@@ -334,6 +360,12 @@ private fun SettingsHome(
                     title = "连接",
                     value = if (keepAlive) "心跳 ${keepAliveSeconds}s" else "心跳关闭",
                     onClick = { onOpen(SettingsPage.CONNECTION) },
+                )
+                RowDivider()
+                SettingsRow(
+                    title = "云创",
+                    value = if (cloudEnabled) "已开启" else "已关闭",
+                    onClick = { onOpen(SettingsPage.CLOUD) },
                 )
                 RowDivider()
                 SettingsRow(
@@ -372,6 +404,8 @@ private fun SettingsDetail(
     eventsSupported: Boolean,
     chunk: Int,
     transferQuality: TransferQuality,
+    cloudEnabled: Boolean,
+    connectionMode: ConnectMode,
     keepAlive: Boolean,
     keepAliveSeconds: Int,
     rawThumbs: Boolean,
@@ -380,6 +414,7 @@ private fun SettingsDetail(
     onAutoPull: (Boolean) -> Unit,
     onChunk: (Int) -> Unit,
     onTransferQuality: (TransferQuality) -> Unit,
+    onCloudEnabled: (Boolean) -> Unit,
     onKeepAlive: (Boolean) -> Unit,
     onKeepAliveSeconds: (Int) -> Unit,
     onRawThumbs: (Boolean) -> Unit,
@@ -415,6 +450,7 @@ private fun SettingsDetail(
         ) {
             Spacer(Modifier.height(10.dp))
             when (page) {
+                SettingsPage.USAGE -> UsagePanel(connectionMode = connectionMode)
                 SettingsPage.TRANSPORT -> TransportPanel(
                     autoPull = autoPull,
                     eventsSupported = eventsSupported,
@@ -430,6 +466,7 @@ private fun SettingsDetail(
                     rawThumbs = rawThumbs,
                     pairJpeg = pairJpeg,
                     favoritesOnly = favoritesOnly,
+                    cloudEnabled = cloudEnabled,
                     onKeepAlive = onKeepAlive,
                     onKeepAliveSeconds = onKeepAliveSeconds,
                     onRawThumbs = onRawThumbs,
@@ -439,6 +476,10 @@ private fun SettingsDetail(
                     pairingNote = pairingNote,
                     onPairCamera = onPairCamera,
                     onClearPairingNote = onClearPairingNote,
+                )
+                SettingsPage.CLOUD -> CloudPanel(
+                    enabled = cloudEnabled,
+                    onEnabledChange = onCloudEnabled,
                 )
                 SettingsPage.STORAGE -> StoragePanel(
                     deleteLocalCopies = deleteLocalCopies,
@@ -453,6 +494,171 @@ private fun SettingsDetail(
             }
             Spacer(Modifier.height(40.dp))
         }
+    }
+}
+
+@Composable
+private fun UsagePanel(connectionMode: ConnectMode) {
+    // The guide switch is documentation-only and never changes the real mode.
+    var guideModeName by rememberSaveable { mutableStateOf(connectionMode.name) }
+    val guideMode = ConnectMode.entries.firstOrNull { it.name == guideModeName } ?: connectionMode
+    var expandedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val steps = if (guideMode == ConnectMode.AP) threeStepAp else threeStepSta
+    val details = (if (guideMode == ConnectMode.AP) tutorialSectionsAp else tutorialSectionsSta)
+        .filter { it.title != "第一次连接" }
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (guideMode == ConnectMode.AP) {
+                "相机热点模式：手机直接连相机，照着三步做一遍即可。"
+            } else {
+                "同一 Wi-Fi 模式：相机和手机都连路由器，连上后手机还能正常上网。"
+            },
+            color = NikonLinkTheme.colors.dim,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        ModeSelectorRow(
+            mode = guideMode,
+            onChange = { guideModeName = it.name },
+        )
+        Spacer(Modifier.height(16.dp))
+
+        NikonCard(contentPadding = 18) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(NikonYellow),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("三步连上相机", color = Paper, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(14.dp))
+            steps.forEachIndexed { index, step ->
+                TutorialStepRow(step, compact = false)
+                if (index != steps.lastIndex) Spacer(Modifier.height(16.dp))
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        SectionTitle("详细说明")
+        Spacer(Modifier.height(10.dp))
+        details.forEach { section ->
+            val key = "${guideMode.name}:${section.title}"
+            val open = expandedKey == key
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = InkCard,
+                border = androidx.compose.foundation.BorderStroke(1.dp, NikonLinkTheme.colors.line),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { expandedKey = if (open) null else key }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            section.title,
+                            color = Paper,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            if (open) "收起" else "查看",
+                            color = if (open) NikonYellow else PaperDim,
+                            fontSize = 11.sp,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (open) "收起" else "展开",
+                            tint = if (open) NikonYellow else PaperDim,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = open,
+                        enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+                    ) {
+                        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                            section.steps.forEachIndexed { index, step ->
+                                TutorialStepRow(step, compact = true)
+                                if (index != section.steps.lastIndex) Spacer(Modifier.height(12.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TutorialStepRow(step: TutorialStep, compact: Boolean) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Box(
+            Modifier
+                .size(if (compact) 22.dp else 26.dp)
+                .clip(CircleShape)
+                .background(if (compact) NikonYellow.copy(alpha = 0.18f) else NikonYellow),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                step.index.toString(),
+                color = if (compact) NikonYellow else Color(0xFF161200),
+                fontSize = if (compact) 11.sp else 12.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                step.title,
+                color = Paper,
+                fontSize = if (compact) 13.sp else 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                step.body,
+                color = if (compact) NikonLinkTheme.colors.dim else Paper.copy(alpha = 0.82f),
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            )
+            if (!compact && step.code != null) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Ink, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Mono(step.code, color = Mint, size = 11)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudPanel(enabled: Boolean, onEnabledChange: (Boolean) -> Unit) {
+    NikonCard {
+        SettingSwitch(
+            title = "启用尼康云创",
+            subtitle = "关闭后隐藏底部「云创」栏，同时隐藏浏览页的调色板/滤镜入口和连接页的「仅收藏滤镜」；" +
+                "已经下载到手机的照片不受影响，随时可以再打开。",
+            checked = enabled,
+            onCheckedChange = onEnabledChange,
+        )
     }
 }
 
@@ -526,20 +732,20 @@ private fun TransportPanel(
         )
         Caption("分块大小")
         Spacer(Modifier.height(10.dp))
-        // Four equal segments: never wraps, even on narrow screens or large fonts.
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Five equal segments: never wraps, even on narrow screens or large fonts.
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SettingsStore.CHUNK_CHOICES.forEach { size ->
                 val selected = chunk == size
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
                         .background(if (selected) NikonYellow else Ink)
                         .border(
                             width = 1.dp,
                             color = if (selected) NikonYellow else NikonLinkTheme.colors.line,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(11.dp),
                         )
                         .clickable { onChunk(size) },
                     contentAlignment = Alignment.Center,
@@ -547,7 +753,7 @@ private fun TransportPanel(
                     Text(
                         text = SettingsStore.chunkLabel(size),
                         color = if (selected) Color(0xFF161200) else PaperDim,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                         maxLines = 1,
                     )
@@ -571,6 +777,7 @@ private fun ConnectionPanel(
     rawThumbs: Boolean,
     pairJpeg: Boolean,
     favoritesOnly: Boolean,
+    cloudEnabled: Boolean,
     onKeepAlive: (Boolean) -> Unit,
     onKeepAliveSeconds: (Int) -> Unit,
     onRawThumbs: (Boolean) -> Unit,
@@ -635,16 +842,18 @@ private fun ConnectionPanel(
             checked = pairJpeg,
             onCheckedChange = onPairJpeg,
         )
-        HorizontalDivider(
-            color = NikonLinkTheme.colors.line,
-            modifier = Modifier.padding(vertical = 16.dp),
-        )
-        SettingSwitch(
-            title = "仅收藏滤镜",
-            subtitle = "开启后，从浏览页点调色板只显示已收藏的云创滤镜。",
-            checked = favoritesOnly,
-            onCheckedChange = onFavoritesOnly,
-        )
+        if (cloudEnabled) {
+            HorizontalDivider(
+                color = NikonLinkTheme.colors.line,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
+            SettingSwitch(
+                title = "仅收藏滤镜",
+                subtitle = "开启后，从浏览页点调色板只显示已收藏的云创滤镜。",
+                checked = favoritesOnly,
+                onCheckedChange = onFavoritesOnly,
+            )
+        }
         HorizontalDivider(
             color = NikonLinkTheme.colors.line,
             modifier = Modifier.padding(vertical = 16.dp),

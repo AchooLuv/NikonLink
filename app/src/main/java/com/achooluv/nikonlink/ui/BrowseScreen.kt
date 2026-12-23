@@ -172,6 +172,7 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
         .collectAsStateWithLifecycle(initialValue = false)
     val transferHandles by repo.transferHandles.collectAsStateWithLifecycle()
     val transferQuality by repo.settings.transferQuality.collectAsStateWithLifecycle()
+    val cloudEnabled by repo.settings.cloudEnabled.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
@@ -337,7 +338,11 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
                                     selection + item.key
                                 }
                             },
-                            onPlay = if (item.key in importedKeys && !busy) {
+                            // With Nikon Imaging Cloud disabled only videos keep their
+                            // corner button; the photo palette entry is hidden too.
+                            onPlay = if (item.key in importedKeys && !busy &&
+                                (cloudEnabled || item.primary.kind == FileKind.MOVIE)
+                            ) {
                                 {
                                     if (item.primary.kind == FileKind.MOVIE) {
                                         scope.launch {

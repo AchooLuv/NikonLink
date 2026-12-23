@@ -97,12 +97,14 @@ import kotlin.math.roundToInt
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
+fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: (() -> Unit)? = null) {
     val identity by repo.identity.collectAsStateWithLifecycle()
     val capture by repo.captureState.collectAsStateWithLifecycle()
     val note by repo.captureNote.collectAsStateWithLifecycle()
     val info by repo.remoteInfo.collectAsStateWithLifecycle()
     val liveState by repo.liveView.collectAsStateWithLifecycle()
+    val autoQuality by repo.settings.liveViewAuto.collectAsStateWithLifecycle()
+    val previewLevel by repo.previewLevel.collectAsStateWithLifecycle()
     val selfTimer by repo.settings.selfTimerSeconds.collectAsStateWithLifecycle()
     val gridLines by repo.settings.gridLines.collectAsStateWithLifecycle()
     val peaking by repo.settings.focusPeaking.collectAsStateWithLifecycle()
@@ -124,7 +126,7 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
     var showTools by remember { mutableStateOf(false) }
     var focusMark by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
 
-    BackHandler { onClose() }
+    BackHandler(enabled = onClose != null) { onClose?.invoke() }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -168,10 +170,13 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
             Modifier.fillMaxWidth().padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Paper)
+            if (onClose != null) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Paper)
+                }
             }
-            Column(Modifier.weight(1f)) {
+            val levelNames = listOf("流畅", "标准", "高画质")
+            Column(Modifier.weight(1f).padding(start = if (onClose == null) 4.dp else 0.dp)) {
                 Text(
                     "遥控拍摄",
                     color = Paper,
@@ -180,7 +185,10 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: () -> Unit) {
                     letterSpacing = (-0.3).sp,
                 )
                 Text(
-                    identity?.model.orEmpty(),
+                    listOfNotNull(
+                        identity?.model?.takeIf { it.isNotBlank() },
+                        if (autoQuality) "自动画质 · ${levelNames.getOrElse(previewLevel) { "—" }}" else null,
+                    ).joinToString(" · "),
                     color = NikonLinkTheme.colors.dim,
                     fontSize = 12.sp,
                 )
@@ -671,35 +679,67 @@ private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
 
 @Composable
 private fun QualityRow(s: com.achooluv.nikonlink.data.SettingsStore, repo: NikonLinkRepository) {
-    val quality by s.liveViewQuality.collectAsStateWithLifecycle()
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            Icons.Rounded.HighQuality,
-            contentDescription = null,
-            tint = PaperDim,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.width(10.dp))
-        Text("取景画质", color = Paper, fontSize = 14.sp)
-        Spacer(Modifier.weight(1f))
-        listOf("流畅", "标准", "高画质").forEachIndexed { index, label ->
-            Text(
-                label,
-                color = if (quality == index) Color(0xFF161200) else PaperDim,
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .padding(start = 6.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (quality == index) NikonYellow else Ink)
-                    .clickable {
-                        s.setLiveViewQuality(index)
-                        repo.applyLiveViewQuality()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+    val auto by s.liveViewAuto.collectAsStateWithLifecycle()
+    val manual by s.liveViewQuality.collectAsStateWithLifecycle()
+    val effective by repo.previewLevel.collectAsStateWithLifecycle()
+    val labels = listOf("流畅", "标准", "高画质")
+    val current = (if (auto) effective else manual).coerceIn(0, labels.lastIndex)
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Rounded.HighQuality,
+                contentDescription = null,
+                tint = PaperDim,
+                modifier = Modifier.size(18.dp),
             )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("自动取景画质", color = Paper, fontSize = 14.sp)
+                Text(
+                    if (auto) {
+                        "按网速与帧耗时自动升降档（当前：${labels[current]}）"
+                    } else {
+                        "已固定为手动档位"
+                    },
+                    color = NikonLinkTheme.colors.dim,
+                    fontSize = 11.sp,
+                )
+            }
+            androidx.compose.material3.Switch(
+                checked = auto,
+                onCheckedChange = { repo.setLiveViewAuto(it) },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedThumbColor = Color(0xFF161200),
+                    checkedTrackColor = NikonYellow,
+                ),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("画质", color = PaperDim, fontSize = 11.sp, modifier = Modifier.width(38.dp))
+            labels.forEachIndexed { index, label ->
+                val selected = current == index
+                Text(
+                    label,
+                    color = if (selected) Color(0xFF161200) else PaperDim,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) NikonYellow else Ink)
+                        .clickable {
+                            // Picking a preset while auto is on fixes that preset and
+                            // turns auto off, so the body does not fight the user.
+                            s.setLiveViewQuality(index)
+                            if (auto) repo.setLiveViewAuto(false) else repo.applyLiveViewQuality()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+        if (auto) {
+            Spacer(Modifier.height(4.dp))
+            Text("点任意档位会切回手动并固定该档", color = NikonLinkTheme.colors.dim, fontSize = 10.sp)
         }
     }
 }

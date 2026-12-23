@@ -42,6 +42,20 @@ class SettingsStore(context: Context) {
 
     val autoPull = MutableStateFlow(prefs.getBoolean(KEY_AUTO_PULL, false))
     val keepAlive = MutableStateFlow(prefs.getBoolean(KEY_KEEP_ALIVE, true))
+    /** Hide Nikon Imaging Cloud (tab, palette entry, favourites filter) when off. */
+    val cloudEnabled = MutableStateFlow(prefs.getBoolean(KEY_CLOUD_ENABLED, true))
+    /** Automatically pick live-view size/compression from the measured link speed. */
+    val liveViewAuto = MutableStateFlow(prefs.getBoolean(KEY_LIVE_VIEW_AUTO, true))
+
+    fun setCloudEnabled(enabled: Boolean) {
+        cloudEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_CLOUD_ENABLED, enabled).apply()
+    }
+
+    fun setLiveViewAuto(enabled: Boolean) {
+        liveViewAuto.value = enabled
+        prefs.edit().putBoolean(KEY_LIVE_VIEW_AUTO, enabled).apply()
+    }
     val showRawThumbnails = MutableStateFlow(prefs.getBoolean(KEY_RAW_THUMBS, true))
     val pairJpeg = MutableStateFlow(prefs.getBoolean(KEY_PAIR_JPEG, true))
     val favoritesOnly = MutableStateFlow(prefs.getBoolean(KEY_FAVORITES_ONLY, false))
@@ -212,6 +226,8 @@ class SettingsStore(context: Context) {
         }
         autoPull.value = false
         keepAlive.value = true
+        cloudEnabled.value = true
+        liveViewAuto.value = true
         showRawThumbnails.value = true
         pairJpeg.value = true
         favoritesOnly.value = false
@@ -300,6 +316,8 @@ class SettingsStore(context: Context) {
 companion object {
         private const val KEY_AUTO_PULL = "auto_pull"
         private const val KEY_KEEP_ALIVE = "keep_alive"
+        private const val KEY_CLOUD_ENABLED = "cloud_enabled"
+        private const val KEY_LIVE_VIEW_AUTO = "live_view_auto"
         private const val KEY_RAW_THUMBS = "raw_thumbs"
         private const val KEY_FAVORITES_ONLY = "favorites_only"
     private const val KEY_PAIR_JPEG = "pair_jpeg"
@@ -336,6 +354,7 @@ companion object {
             2 * 1024 * 1024,
             4 * 1024 * 1024,
             8 * 1024 * 1024,
+            16 * 1024 * 1024,
         )
 
         fun chunkLabel(bytes: Int): String = "${bytes / (1024 * 1024)} MiB"
