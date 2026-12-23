@@ -77,6 +77,7 @@ import com.achooluv.nikonlink.Diagnostics
 import com.achooluv.nikonlink.NikonLinkRepository
 import com.achooluv.nikonlink.camera.formatBytes
 import com.achooluv.nikonlink.data.SettingsStore
+import com.achooluv.nikonlink.data.TransferQuality
 import com.achooluv.nikonlink.update.UpdateChecker
 import com.achooluv.nikonlink.update.UpdateInfo
 import com.achooluv.nikonlink.update.UpdateManager
@@ -101,6 +102,7 @@ fun SettingsScreen(repo: NikonLinkRepository) {
     val pairing by repo.pairing.collectAsStateWithLifecycle()
     val pairingNote by repo.pairingNote.collectAsStateWithLifecycle()
     val chunk by settings.chunkSize.collectAsStateWithLifecycle()
+    val transferQuality by settings.transferQuality.collectAsStateWithLifecycle()
     val eventsSupported by repo.eventsSupported.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
@@ -184,6 +186,7 @@ fun SettingsScreen(repo: NikonLinkRepository) {
                 autoPull = autoPull,
                 eventsSupported = eventsSupported,
                 chunk = chunk,
+                transferQuality = transferQuality,
                 keepAlive = keepAlive,
                 keepAliveSeconds = keepAliveSeconds,
                 rawThumbs = rawThumbs,
@@ -191,6 +194,7 @@ fun SettingsScreen(repo: NikonLinkRepository) {
                 favoritesOnly = favoritesOnly,
                 onAutoPull = { repo.setAutoPull(it) },
                 onChunk = { settings.setChunkSize(it) },
+                onTransferQuality = { settings.setTransferQuality(it) },
                 onKeepAlive = {
                     settings.setKeepAlive(it)
                     repo.restartKeepAlive()
@@ -367,6 +371,7 @@ private fun SettingsDetail(
     autoPull: Boolean,
     eventsSupported: Boolean,
     chunk: Int,
+    transferQuality: TransferQuality,
     keepAlive: Boolean,
     keepAliveSeconds: Int,
     rawThumbs: Boolean,
@@ -374,6 +379,7 @@ private fun SettingsDetail(
     favoritesOnly: Boolean,
     onAutoPull: (Boolean) -> Unit,
     onChunk: (Int) -> Unit,
+    onTransferQuality: (TransferQuality) -> Unit,
     onKeepAlive: (Boolean) -> Unit,
     onKeepAliveSeconds: (Int) -> Unit,
     onRawThumbs: (Boolean) -> Unit,
@@ -413,8 +419,10 @@ private fun SettingsDetail(
                     autoPull = autoPull,
                     eventsSupported = eventsSupported,
                     chunk = chunk,
+                    transferQuality = transferQuality,
                     onAutoPull = onAutoPull,
                     onChunk = onChunk,
+                    onTransferQuality = onTransferQuality,
                 )
                 SettingsPage.CONNECTION -> ConnectionPanel(
                     keepAlive = keepAlive,
@@ -453,10 +461,55 @@ private fun TransportPanel(
     autoPull: Boolean,
     eventsSupported: Boolean,
     chunk: Int,
+    transferQuality: TransferQuality,
     onAutoPull: (Boolean) -> Unit,
     onChunk: (Int) -> Unit,
+    onTransferQuality: (TransferQuality) -> Unit,
 ) {
     NikonCard {
+        Caption("下载画质")
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TransferQuality.entries.forEach { option ->
+                val selected = transferQuality == option
+                FilterChip(
+                    selected = selected,
+                    onClick = { onTransferQuality(option) },
+                    label = {
+                        Text(
+                            if (option == TransferQuality.ORIGINAL) "原图（完整文件）" else "压缩 JPG（约 2MP）",
+                            fontSize = 12.sp,
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Ink,
+                        labelColor = PaperDim,
+                        selectedContainerColor = NikonYellow,
+                        selectedLabelColor = Color(0xFF161200),
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = NikonLinkTheme.colors.line,
+                        selectedBorderColor = NikonYellow,
+                    ),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "压缩 JPG 类似 SnapBridge 的即时分享：照片下载后在手机上缩到长边 1920px（约 2MP）再压缩，" +
+                "省空间、方便直接发出去；RAW+JPG 同拍时只取 JPG 压缩，只有 RAW 时用相机内嵌预览生成。" +
+                "视频始终保持原文件。",
+            color = PaperDim,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+        )
+        HorizontalDivider(
+            color = NikonLinkTheme.colors.line,
+            modifier = Modifier.padding(vertical = 16.dp),
+        )
         SettingSwitch(
             title = "拍摄后自动拉取",
             subtitle = if (eventsSupported) {
@@ -578,7 +631,7 @@ private fun ConnectionPanel(
         )
         SettingSwitch(
             title = "RAW 顺带下载配对 JPEG",
-            subtitle = "选中 DSC_0001.NEF 时，如果卡里有同名的 DSC_0001.JPG 就一起下载，方便直接预览与分享。",
+            subtitle = "原图画质下，选中 DSC_0001.NEF 时如果卡里有同名的 DSC_0001.JPG 就一起下载，方便直接预览与分享；压缩 JPG 画质下只用这个 JPG 生成分享图。",
             checked = pairJpeg,
             onCheckedChange = onPairJpeg,
         )
@@ -616,7 +669,9 @@ private fun PairingSection(
     Spacer(Modifier.height(4.dp))
     Text(
         "相机停在「连接向导」或每次都要重走连接流程时，先连上相机再点这里。" +
-            "配对后相机会记住本机并保存网络，之后直接连接即可。",
+            "配对后相机会记住本机并保存网络，之后直接连接即可。\n" +
+            "仅适用于支持 PTP 配对的 EXPEED 7 机型（Z50II / Z8 / Z9 / Z6III / Z5II / Zf 等）；" +
+            "Z6II、Z7II、Z30、Zfc 等 EXPEED 6 机型没有配对指令，直接连上相机 Wi-Fi 即可。",
         color = PaperDim,
         fontSize = 11.sp,
         lineHeight = 16.sp,

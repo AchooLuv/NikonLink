@@ -2,6 +2,9 @@ package com.achooluv.nikonlink.transfer
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -9,6 +12,11 @@ import com.achooluv.nikonlink.Diagnostics
 import com.achooluv.nikonlink.camera.CameraFile
 import com.achooluv.nikonlink.camera.FileKind
 import com.achooluv.nikonlink.data.SettingsStore
+import com.achooluv.nikonlink.data.SHARE_JPEG_MAX_EDGE
+import com.achooluv.nikonlink.data.SHARE_JPEG_QUALITY
+import com.achooluv.nikonlink.data.TransferQuality
+import com.achooluv.nikonlink.data.fitWithin
+import com.achooluv.nikonlink.data.shareJpegName
 import com.achooluv.nikonlink.ptp.Ptp
 import com.achooluv.nikonlink.ptp.PtpException
 import com.achooluv.nikonlink.ptp.PtpIpClient
@@ -16,9 +24,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -61,11 +72,16 @@ class Downloader(
     private fun partFile(file: CameraFile): File =
         File(incomingDir(), "${file.handle}_${file.size}.part")
 
+    /** Temporary output of the compressed "share" JPEG for [file]. */
+    private fun shareFile(file: CameraFile): File =
+        File(incomingDir(), "${file.handle}_${file.size}.share.jpg")
+
     /** Drops leftovers from cancelled/aborted downloads after a week. */
     private fun cleanupStaleParts() {
         val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
         incomingDir().listFiles()?.forEach { file ->
-            if (file.name.endsWith(".part") && file.lastModified() < cutoff) file.delete()
+            val leftover = file.name.endsWith(".part") || file.name.endsWith(".share.jpg")
+            if (leftover && file.lastModified() < cutoff) file.delete()
         }
     }
 
@@ -73,16 +89,22 @@ class Downloader(
      * Downloads [files] sequentially. Existing `.part` files resume from their
      * current length (GetPartialObject), so an interrupted RAW or movie continues
      * where it stopped.
+     *
+     * With [TransferQuality.COMPRESSED] still photos are not published as-is:
+     * JPEGs are shrunk/re-encoded to a ~2 MP share JPEG, and RAW-only objects use
+     * the camera's large embedded preview (0x90C4) instead of downloading the NEF.
+     * Videos are always transferred as the original file.
      */
     suspend fun download(
         client: PtpIpClient,
         files: List<CameraFile>,
         chunkSize: Int,
         supportsPartial: Boolean = true,
+        quality: TransferQuality = TransferQuality.ORIGINAL,
         onProgress: (Progress) -> Unit,
     ): Result = withContext(Dispatchers.IO) {
         cleanupStaleParts()
-        val queue = files.filter { !settings.isImported(it.handle, it.size) }
+        val queue = files.filter { !settings.isImported(it.handle, it.size, quality) }
         if (queue.isEmpty()) {
             onProgress(Progress(active = false, message = "没有需要下载的文件", doneCount = 0))
             return@withContext Result(emptyList(), null)
@@ -98,8 +120,12 @@ class Downloader(
         var lastUri: String? = null
         val failedFiles = ArrayList<CameraFile>()
 
+        val shareStillMode = quality == TransferQuality.COMPRESSED
         queue.forEachIndexed { index, file ->
             coroutineContext.ensureActive()
+            val shareStill = shareStillMode && file.kind != FileKind.MOVIE
+            val rawShare = shareStill && file.kind == FileKind.RAW
+            val plannedSize = if (rawShare) 0L else file.size
             val part = partFile(file)
             var offset = if (part.exists()) part.length() else 0L
             if (offset > file.size) {
@@ -107,7 +133,7 @@ class Downloader(
                 offset = 0
             }
 
-            var fileBytes = offset
+            var fileBytes = if (rawShare) 0L else offset
             var message: String? = null
             speed = 0L
             lastTick = System.currentTimeMillis()
@@ -121,7 +147,7 @@ class Downloader(
                         index = index + 1,
                         count = queue.size,
                         totalBytes = totalBytes + fileBytes,
-                        totalSize = totalSize + file.size,
+                        totalSize = totalSize + plannedSize,
                         speed = speed,
                         message = message,
                         doneCount = doneCount,
@@ -133,6 +159,35 @@ class Downloader(
             emit()
 
             try {
+                if (rawShare) {
+                    // RAW-only shot in compressed mode: skip the huge NEF and use the
+                    // camera's embedded large preview (0x90C4) as the share JPEG.
+                    Diagnostics.log("生成分享 JPG ${file.name}（相机大预览）")
+                    message = "正在读取相机预览…"
+                    emit()
+                    val preview = client.largeThumbnail(file.handle)
+                    val shareBytes = normalizeShareJpeg(preview)
+                    val shareTemp = shareFile(file)
+                    try {
+                        shareTemp.writeBytes(shareBytes)
+                        lastUri = publish(
+                            file,
+                            shareTemp,
+                            nameOverride = shareJpegName(file.name, isRaw = true),
+                        ).toString()
+                    } finally {
+                        runCatching { shareTemp.delete() }
+                    }
+                    fileBytes = shareBytes.size.toLong()
+                    totalBytes += fileBytes
+                    message = null
+                    settings.markImported(file.handle, file.size, quality)
+                    doneCount++
+                    Diagnostics.log("完成 ${file.name} → 分享 JPG（${shareBytes.size} B）")
+                    emit()
+                    return@forEachIndexed
+                }
+
                 Diagnostics.log("开始下载 ${file.name} (${file.size} B) 从 ${fileBytes} 起")
                 if (!supportsPartial && fileBytes > 0L) {
                     part.delete()
@@ -201,7 +256,7 @@ class Downloader(
                                                 index = index + 1,
                                                 count = queue.size,
                                                 totalBytes = totalBytes + fileBytes + chunkRead,
-                                                totalSize = totalSize + file.size,
+                                                totalSize = totalSize + plannedSize,
                                                 speed = speed,
                                                 message = message,
                                                 doneCount = doneCount,
@@ -246,10 +301,30 @@ class Downloader(
                     throw IOException("大小校验失败：${part.length()} ≠ ${file.size}")
                 }
 
-                // Publish to the system gallery (Pictures/Movies → NikonLink).
-                lastUri = publish(file, part).toString()
+                if (shareStill) {
+                    // Compressed JPG: decode at the target size and re-encode, then
+                    // publish that instead of the full-resolution original.
+                    message = "正在压缩为分享 JPG…"
+                    emit()
+                    val shareTemp = shareFile(file)
+                    try {
+                        compressToShareJpeg(part, shareTemp)
+                        Diagnostics.log("已压缩分享 JPG ${file.name}（源 ${file.size} B → ${shareTemp.length()} B）")
+                        lastUri = publish(
+                            file,
+                            shareTemp,
+                            nameOverride = shareJpegName(file.name, isRaw = false),
+                        ).toString()
+                    } finally {
+                        runCatching { shareTemp.delete() }
+                    }
+                } else {
+                    // Publish to the system gallery (Pictures/Movies → NikonLink).
+                    lastUri = publish(file, part).toString()
+                }
                 part.delete()
-                settings.markImported(file.handle, file.size)
+                message = null
+                settings.markImported(file.handle, file.size, quality)
                 doneCount++
                 Diagnostics.log("完成 ${file.name} → 相册")
                 emit()
@@ -290,8 +365,61 @@ class Downloader(
         else -> e.message ?: e.javaClass.simpleName
     }
 
-    /** Copies the finished part file into MediaStore under Pictures|Movies/NikonLink. */
-    private fun publish(file: CameraFile, part: File): Uri {
+    /**
+     * Decodes [source] straight to the share size with ImageDecoder (which also
+     * honours the JPEG's EXIF rotation) and writes it as a JPEG at [dest].
+     */
+    private fun compressToShareJpeg(source: File, dest: File) {
+        val bitmap = decodeShareBitmap(ImageDecoder.createSource(source))
+        try {
+            FileOutputStream(dest).use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, SHARE_JPEG_QUALITY, out)) {
+                    throw IOException("分享 JPG 编码失败")
+                }
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun decodeShareBitmap(source: ImageDecoder.Source): Bitmap =
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val (w, h) = fitWithin(info.size.width, info.size.height, SHARE_JPEG_MAX_EDGE)
+            decoder.setTargetSize(w, h)
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+
+    /**
+     * RAW share copy: the camera's 0x90C4 large preview is already a camera-made
+     * JPEG. Keep the bytes untouched when they fit the share size; otherwise
+     * downsize/re-encode them like a JPEG original.
+     */
+    private fun normalizeShareJpeg(bytes: ByteArray): ByteArray {
+        if (bytes.isEmpty()) throw IOException("相机没有返回 RAW 预览图")
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw IOException("相机返回的 RAW 预览不是有效图片")
+        }
+        if (maxOf(bounds.outWidth, bounds.outHeight) <= SHARE_JPEG_MAX_EDGE) return bytes
+        val bitmap = decodeShareBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes)))
+        try {
+            val out = ByteArrayOutputStream()
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, SHARE_JPEG_QUALITY, out)) {
+                throw IOException("分享 JPG 编码失败")
+            }
+            return out.toByteArray()
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    /**
+     * Copies the finished part file into MediaStore under Pictures|Movies/NikonLink.
+     * [nameOverride] publishes a compressed share JPEG (image/jpeg) instead of the
+     * camera's original object (used for RAW → .JPG and JPEG re-encodes).
+     */
+    private fun publish(file: CameraFile, part: File, nameOverride: String? = null): Uri {
         val resolver = context.contentResolver
         val isVideo = file.kind == FileKind.MOVIE
         val collection = if (isVideo) {
@@ -301,12 +429,13 @@ class Downloader(
         }
         val relativePath = (if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES) +
             File.separator + "NikonLink"
+        val displayName = nameOverride ?: file.name
 
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueDisplayName(file.name) { candidate ->
+            put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueDisplayName(displayName) { candidate ->
                 mediaNameExists(collection, relativePath, candidate)
             })
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeFor(file))
+            put(MediaStore.MediaColumns.MIME_TYPE, if (nameOverride != null) "image/jpeg" else mimeFor(file))
             put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
             file.captureTime?.let { put(MediaStore.MediaColumns.DATE_TAKEN, it) }

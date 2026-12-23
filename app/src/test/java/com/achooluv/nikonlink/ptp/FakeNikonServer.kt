@@ -9,6 +9,7 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 /**
@@ -21,6 +22,10 @@ class FakeNikonServer(
     private val objects: Map<Int, FakeObject> = emptyMap(),
     private val acceptEventChannel: Boolean = true,
     private val rejectInit: Boolean = false,
+    /** Answer the first OpenSession with SessionAlreadyOpen (stale body session). */
+    private val sessionAlreadyOpenOnce: Boolean = false,
+    /** Handshake the event channel, then drop it (camera-side event link loss). */
+    private val closeEventAfterHandshake: Boolean = false,
 ) : Closeable {
 
     data class FakeObject(
@@ -38,7 +43,10 @@ class FakeNikonServer(
     var closed = false
         private set
 
-    val operationsSeen = mutableListOf<Int>()
+    val operationsSeen = CopyOnWriteArrayList<Int>()
+
+    private val sessionLock = Any()
+    private var staleSessionCleared = false
 
     private val thread = thread(isDaemon = true, name = "fake-nikon") { serve() }
 
@@ -62,6 +70,7 @@ class FakeNikonServer(
                 val evtOut = DataOutputStream(BufferedOutputStream(event.getOutputStream()))
                 readPacket(evtIn) // Init_Event_Request
                 writePacket(evtOut, Ptp.PKT_INIT_EVENT_ACK, le32(7))
+                if (closeEventAfterHandshake) runCatching { event.close() }
             } else {
                 // Accept and drop immediately: the client must fall back to a
                 // download-only session instead of failing outright.
@@ -86,7 +95,17 @@ class FakeNikonServer(
         synchronized(operationsSeen) { operationsSeen += opcode }
 
         when (opcode) {
-            Ptp.OP_OPEN_SESSION, Ptp.OP_CLOSE_SESSION -> respond(out, txn)
+            Ptp.OP_OPEN_SESSION -> {
+                val alreadyOpen = synchronized(sessionLock) {
+                    sessionAlreadyOpenOnce && !staleSessionCleared
+                }
+                respond(out, txn, if (alreadyOpen) Ptp.RESP_SESSION_ALREADY_OPEN else Ptp.RESP_OK)
+            }
+
+            Ptp.OP_CLOSE_SESSION -> {
+                synchronized(sessionLock) { staleSessionCleared = true }
+                respond(out, txn)
+            }
 
             Ptp.OP_GET_DEVICE_INFO -> sendData(out, txn, deviceInfoDataset())
 

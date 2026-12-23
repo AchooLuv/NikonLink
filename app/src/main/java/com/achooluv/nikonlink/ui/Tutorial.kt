@@ -55,7 +55,7 @@ val tutorialSectionsAp = listOf(
                 "在相机上打开 Wi-Fi",
                 "Z50II：MENU → 网络菜单 → 连接至智能设备 → Wi-Fi连接（AP mode）→ 建立Wi-Fi连接。\n" +
                     "Z8 / Z9：MENU → 网络菜单 → 连接至智能设备 → Wi-Fi连接。\n" +
-                    "Z6 / Z7 系列：设定菜单 → 连接至智能设备 → Wi-Fi连接。\n" +
+                    "Z6II / Z6 / Z7 / Z7II / Z30 / Zfc：设定菜单（或网络菜单）→ 连接至智能设备 → Wi-Fi连接 → 建立Wi-Fi连接。\n" +
                     "D 系列：设定菜单 → Wi-Fi（部分机型叫「网络连接」）→ 建立连接 / 启用。",
             ),
             TutorialStep(
@@ -110,6 +110,13 @@ val tutorialSectionsAp = listOf(
             TutorialStep(2, "忘记网络后重连", "手机 Wi-Fi 设置里「忘记」该 NIKON 网络，再重新输入密码。"),
             TutorialStep(3, "确认没有开启飞行模式", "飞行模式下仍可开 Wi-Fi，但部分机型会限制局域网访问。"),
             TutorialStep(4, "看 App 的报错文案", "「InitFail」表示相机正在被其它设备占用；「连接超时」多为 IP 不在 192.168.1.x 网段。"),
+            TutorialStep(
+                5,
+                "Z6II / Z30 连上一次后再也连不上",
+                "EXPEED 6 机型在断开后可能自动关闭热点。先在相机上重新进入「连接至智能设备 → Wi-Fi连接 → 建立Wi-Fi连接」，" +
+                    "等屏幕显示 SSID/密码后再点连接；不要同时开着 SnapBridge 自动连接。" +
+                    "App 已避免在连接前探测相机端口，并会在重连前等待相机会话释放。",
+            ),
         ),
     ),
 )

@@ -26,6 +26,15 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
         /** Parameters for [Ptp.OP_NIKON_PAIRING_MODE]. */
         const val PAIRING_MODE_ENTER = 9
         const val PAIRING_MODE_LEAVE = 13
+
+        /** Pause before a fresh Init while the body releases its single session slot. */
+        const val SESSION_RELEASE_SETTLE_MS = 600L
+
+        /** Pause after a stale CloseSession before retrying OpenSession. */
+        const val SESSION_REOPEN_SETTLE_MS = 350L
+
+        /** Nikon DeviceReady answers that all mean "ready" (besides RESP_OK). */
+        val DEVICE_READY_CODES = setOf(0xA200, 0xA201, 0xA207)
     }
 
     /** Fixed initiator GUID that Nikon's own app announces, so the body treats us as a known host. */
@@ -46,6 +55,9 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
 
     @Volatile private var closed = true
     @Volatile private var eventThread: Thread? = null
+
+    /** When the previous session/socket was torn down, for the reconnect settle delay. */
+    @Volatile private var lastSessionClosedAt = 0L
 
     @Volatile var onEvent: ((PtpEvent) -> Unit)? = null
     @Volatile var onDisconnected: ((Throwable) -> Unit)? = null
@@ -69,6 +81,7 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
      */
     fun connect(host: String, port: Int = Ptp.PORT, connectTimeoutMs: Int = 12_000) {
         closeQuietly()
+        settleAfterSessionClose()
 
         var cmdLocal: Socket? = null
         var evtLocal: Socket? = null
@@ -85,15 +98,18 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
             event.connect(InetSocketAddress(host, port), connectTimeoutMs)
             settleAfterConnect()
             runCatching { event.soTimeout = 8_000 }
-            val eventReady = runCatching { initEvent(event, ack.connectionNumber) }
-                .onFailure { runCatching { event.close() } }
-                .isSuccess
-            if (eventReady) runCatching { event.soTimeout = 0 }
+            // Keep the event socket open even when Init_Event_Request fails or times
+            // out: closing a TCP connection to port 15740 mid-setup makes EXPEED 6
+            // bodies (Z 30, Z 6II, ...) abort the whole Wi-Fi/PTP session. The
+            // command session below still works; close()/closeQuietly() release the
+            // socket later.
+            val eventReady = runCatching { initEvent(event, ack.connectionNumber) }.isSuccess
+            runCatching { event.soTimeout = 0 }
 
             cmdSocket = command
             cmdOut = command.getOutputStream()
             cmdInput = LeInput(command.getInputStream())
-            evtSocket = if (eventReady) event else null
+            evtSocket = event
             eventsAvailable = eventReady
             closed = false
             txnId = 0
@@ -106,21 +122,52 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
                 }
             }
 
-            try {
-                openSession(1)
-            } catch (e: PtpException) {
-                if (e.code != Ptp.RESP_SESSION_ALREADY_OPEN) {
-                    closeQuietly()
-                    throw e
-                }
-                sessionId = 1
-            }
+            openSessionRecovering(1)
         } catch (e: Exception) {
             runCatching { cmdLocal?.close() }
             runCatching { evtLocal?.close() }
             closeQuietly()
             throw e
         }
+    }
+
+    /** Waits out the tail of the camera's session-slot release window after a drop. */
+    private fun settleAfterSessionClose() {
+        val last = lastSessionClosedAt
+        if (last <= 0L) return
+        val wait = SESSION_RELEASE_SETTLE_MS - (System.currentTimeMillis() - last)
+        if (wait > 0) sleepQuietly(wait)
+    }
+
+    private fun sleepQuietly(ms: Long) {
+        runCatching { Thread.sleep(ms) }
+    }
+
+    /**
+     * Opens the PTP session. A body that still holds the slot from a dead socket
+     * answers SessionAlreadyOpen (0x201E); leaving that stale session in place makes
+     * every later transaction fail, so close it and retry before giving up.
+     */
+    private fun openSessionRecovering(id: Int) {
+        try {
+            openSession(id)
+            return
+        } catch (e: PtpException) {
+            if (e.code != Ptp.RESP_SESSION_ALREADY_OPEN) throw e
+        }
+        repeat(2) {
+            runCatching { executeLocked(Ptp.OP_CLOSE_SESSION, IntArray(0), null, null) }
+            sleepQuietly(SESSION_REOPEN_SETTLE_MS)
+            try {
+                executeLocked(Ptp.OP_OPEN_SESSION, intArrayOf(id), null, null)
+                sessionId = id
+                return
+            } catch (e: PtpException) {
+                if (e.code != Ptp.RESP_SESSION_ALREADY_OPEN) throw e
+            }
+        }
+        // The body insists a session is open; adopt it like before.
+        sessionId = id
     }
 
     private fun newSocket(): Socket = socketFactory.createSocket().apply {
@@ -189,11 +236,12 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
                 }
             }
         } catch (_: Throwable) {
-            // fall through to disconnect handling
+            // Event channel failure only disables pushed events; the command channel
+            // (downloads, live view polling, capture) keeps working.
         } finally {
-            if (!closed) {
-                markDead(PtpLinkException("Camera connection lost"))
-            }
+            // Only touch shared state if this thread still belongs to the current
+            // connection: a stale event thread must not disable a newer session.
+            if (evtSocket === socket && !closed) eventsAvailable = false
         }
     }
 
@@ -219,6 +267,7 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
         evtSocket = null
         cmdInput = null
         cmdOut = null
+        lastSessionClosedAt = System.currentTimeMillis()
         if (wasOpen) onDisconnected?.invoke(cause)
     }
 
@@ -263,6 +312,7 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
     }
 
     private fun closeQuietly() {
+        val hadSockets = cmdSocket != null || evtSocket != null
         closed = true
         cmdSocket?.let { runCatching { it.close() } }
         evtSocket?.let { runCatching { it.close() } }
@@ -270,6 +320,7 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
         evtSocket = null
         cmdInput = null
         cmdOut = null
+        if (hadSockets) lastSessionClosedAt = System.currentTimeMillis()
     }
 
     // ------------------------------------------------------------ transactions
@@ -293,8 +344,7 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
                     // Camera forgot the session after an idle drop: reopen and retry once.
                     val sid = if (sessionId == 0) 1 else sessionId
                     try {
-                        executeLocked(Ptp.OP_OPEN_SESSION, intArrayOf(sid), null, null)
-                        sessionId = sid
+                        reopenSessionLocked(sid)
                         executeLocked(operation, params, dataOut, sink)
                     } catch (retry: Throwable) {
                         if (retry is java.io.IOException && retry !is PtpException) markDead(retry)
@@ -304,6 +354,20 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
                     throw e
                 }
             }
+        }
+    }
+
+    /** Opens a fresh session while the transaction lock is held (see [transaction]). */
+    private fun reopenSessionLocked(id: Int) {
+        try {
+            executeLocked(Ptp.OP_OPEN_SESSION, intArrayOf(id), null, null)
+            sessionId = id
+        } catch (e: PtpException) {
+            if (e.code != Ptp.RESP_SESSION_ALREADY_OPEN) throw e
+            runCatching { executeLocked(Ptp.OP_CLOSE_SESSION, IntArray(0), null, null) }
+            sleepQuietly(SESSION_REOPEN_SETTLE_MS)
+            executeLocked(Ptp.OP_OPEN_SESSION, intArrayOf(id), null, null)
+            sessionId = id
         }
     }
 
@@ -503,8 +567,11 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
         }
     }
 
-    /** True when the body reports it finished the current operation (0x90C8 == 0x2001). */
-    fun deviceReadyNow(): Boolean = responseCode(Ptp.OP_NIKON_DEVICE_READY_CAPTURE) == Ptp.RESP_OK
+    /** True when the body reports it finished the current operation (0x90C8 OK / 0xA200 series). */
+    fun deviceReadyNow(): Boolean {
+        val code = responseCode(Ptp.OP_NIKON_DEVICE_READY_CAPTURE)
+        return code == Ptp.RESP_OK || code in DEVICE_READY_CODES
+    }
     /** 0x90C0(0xFFFFFFFF): capture straight to SDRAM without autofocus. */
     fun captureSdram() {
         transaction(Ptp.OP_NIKON_CAPTURE_TO_SDRAM, intArrayOf(-1))

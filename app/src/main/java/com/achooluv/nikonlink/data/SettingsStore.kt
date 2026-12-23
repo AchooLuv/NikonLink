@@ -48,6 +48,16 @@ class SettingsStore(context: Context) {
     val chunkSize = MutableStateFlow(prefs.getInt(KEY_CHUNK, DEFAULT_CHUNK))
     val keepAliveSeconds = MutableStateFlow(prefs.getInt(KEY_KEEPALIVE_SECONDS, 15))
 
+    /** Original file vs SnapBridge-style compressed JPEG for still photos. */
+    val transferQuality = MutableStateFlow(
+        TransferQuality.from(prefs.getString(KEY_TRANSFER_QUALITY, null)),
+    )
+
+    fun setTransferQuality(value: TransferQuality) {
+        transferQuality.value = value
+        prefs.edit().putString(KEY_TRANSFER_QUALITY, value.key).apply()
+    }
+
     /** Remote shutter self-timer in seconds (0 = immediate). */
     val selfTimerSeconds = MutableStateFlow(prefs.getInt(KEY_SELF_TIMER, 0))
 
@@ -143,15 +153,22 @@ class SettingsStore(context: Context) {
         prefs.edit().putInt(KEY_CHUNK, bytes).apply()
     }
 
-    fun importKey(handle: Int, size: Long): String = "$handle:$size"
+    fun importKey(handle: Int, size: Long, quality: TransferQuality = TransferQuality.ORIGINAL): String =
+        if (quality == TransferQuality.ORIGINAL) "$handle:$size" else "$handle:$size:${quality.key}"
 
-    fun isImported(handle: Int, size: Long): Boolean =
-        synchronized(importLock) { importKey(handle, size) in importedKeys }
+    /** True when [handle] was downloaded in the requested [quality]. */
+    fun isImported(handle: Int, size: Long, quality: TransferQuality): Boolean =
+        synchronized(importLock) { importKey(handle, size, quality) in importedKeys }
 
-    fun markImported(handle: Int, size: Long) {
+    /** True when any copy (original or compressed) of the object is on the phone. */
+    fun isImportedAny(handle: Int, size: Long): Boolean = synchronized(importLock) {
+        TransferQuality.entries.any { importKey(handle, size, it) in importedKeys }
+    }
+
+    fun markImported(handle: Int, size: Long, quality: TransferQuality = TransferQuality.ORIGINAL) {
         var snapshot: Set<String>? = null
         synchronized(importLock) {
-            importedKeys += importKey(handle, size)
+            importedKeys += importKey(handle, size, quality)
             if (importedKeys.size > 5000) {
                 // Keep the newest entries only; the set is a convenience index, not a ledger.
                 val trimmed = importedKeys.toList().takeLast(4000).toSet()
@@ -199,6 +216,7 @@ class SettingsStore(context: Context) {
         pairJpeg.value = true
         favoritesOnly.value = false
         chunkSize.value = DEFAULT_CHUNK
+        transferQuality.value = TransferQuality.ORIGINAL
         keepAliveSeconds.value = 15
         selfTimerSeconds.value = 0
         liveViewQuality.value = 0
@@ -286,6 +304,7 @@ companion object {
         private const val KEY_FAVORITES_ONLY = "favorites_only"
     private const val KEY_PAIR_JPEG = "pair_jpeg"
         private const val KEY_CHUNK = "chunk_size"
+        private const val KEY_TRANSFER_QUALITY = "transfer_quality"
         private const val KEY_KEEPALIVE_SECONDS = "keepalive_seconds"
     private const val KEY_SELF_TIMER = "self_timer_seconds"
     private const val KEY_DELETE_LOCAL = "delete_local_copies"

@@ -48,6 +48,24 @@ class PairingTest {
     }
 
     @Test
+    fun `compressed selection uses the jpeg sibling instead of the raw`() {
+        val files = listOf(
+            file(1, "DSC_0001.NEF", Ptp.FORMAT_NEF),
+            file(2, "DSC_0001.JPG", Ptp.FORMAT_JPEG),
+            file(3, "DSC_0002.NEF", Ptp.FORMAT_NEF),
+            file(4, "DSC_0003.JPG", Ptp.FORMAT_JPEG),
+        )
+        val prepared = preferJpegSiblings(files)
+        assertEquals(listOf(2, 3, 4), prepared.map { it.handle })
+    }
+
+    @Test
+    fun `compressed selection keeps raw-only shots for the camera preview path`() {
+        val files = listOf(file(1, "DSC_0009.NEF", Ptp.FORMAT_NEF))
+        assertEquals(listOf(1), preferJpegSiblings(files).map { it.handle })
+    }
+
+    @Test
     fun `existing name gets an index suffix`() {
         val taken = setOf("DSC_0001.JPG")
         assertEquals("DSC_0001 (1).JPG", uniqueDisplayName("DSC_0001.JPG") { it in taken })

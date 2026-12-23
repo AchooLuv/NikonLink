@@ -75,6 +75,7 @@ import com.achooluv.nikonlink.camera.FileKind
 import com.achooluv.nikonlink.camera.formatBytes
 import com.achooluv.nikonlink.camera.formatEta
 import com.achooluv.nikonlink.camera.formatSpeed
+import com.achooluv.nikonlink.data.TransferQuality
 
 private enum class LibraryFilter(val label: String) {
     ALL("全部"),
@@ -170,6 +171,7 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
     val deleting by repo.deleteState.map { it.active }.distinctUntilChanged()
         .collectAsStateWithLifecycle(initialValue = false)
     val transferHandles by repo.transferHandles.collectAsStateWithLifecycle()
+    val transferQuality by repo.settings.transferQuality.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
@@ -183,13 +185,13 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
     // file would re-group the whole page once per transfer.
     val items = remember(files) { buildItems(files) }
     val queueItems = remember(queue) { buildItems(queue) }
-    val importedKeys = remember(items, importsRev) {
+    val importedKeys = remember(items, importsRev, transferQuality) {
         items
             .filter { item -> item.files.all { repo.isImported(it) } }
             .map { it.key }
             .toSet()
     }
-    val visible = remember(items, queueItems, filter, importedKeys) {
+    val visible = remember(items, queueItems, filter, importedKeys, transferQuality) {
         val source = if (filter == LibraryFilter.MARKED) queueItems else items
         source.filter { item ->
             when (filter) {
@@ -348,10 +350,13 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
                                             }
                                         }
                                     } else {
-                                        val jpg = item.files.firstOrNull { it.kind == FileKind.JPEG }
-                                            ?: item.primary.takeIf { it.kind == FileKind.JPEG }
+                                        // A RAW-only shot downloaded as a compressed JPG has no
+                                        // JPEG sibling on the card, so fall back to its own
+                                        // local share copy (DSC_0001.NEF → DSC_0001.JPG).
+                                        val target = item.files.firstOrNull { it.kind == FileKind.JPEG }
+                                            ?: item.primary
                                         scope.launch {
-                                            val uri = jpg?.let { repo.imageUriFor(it) }
+                                            val uri = repo.imageUriFor(target)
                                             if (uri == null) {
                                                 android.widget.Toast.makeText(
                                                     context,
@@ -399,6 +404,8 @@ fun BrowseScreen(repo: NikonLinkRepository, onFilterImage: (android.net.Uri) -> 
                     modifier = Modifier.align(Alignment.BottomCenter),
                     count = selection.size,
                     bytes = selectedItems.sumOf { it.size },
+                    quality = transferQuality,
+                    onQuality = { repo.settings.setTransferQuality(it) },
                     onClear = { selection = emptySet() },
                     enabled = !busy && !deleting,
                     onDownload = {
@@ -641,6 +648,8 @@ private fun SelectionBar(
     modifier: Modifier = Modifier,
     count: Int,
     bytes: Long,
+    quality: TransferQuality,
+    onQuality: (TransferQuality) -> Unit,
     onClear: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
@@ -653,34 +662,79 @@ private fun SelectionBar(
         border = androidx.compose.foundation.BorderStroke(1.dp, NikonLinkTheme.colors.line),
         shadowElevation = 12.dp,
     ) {
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("已选 $count 项", color = Paper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("共 ${formatBytes(bytes)}", color = PaperDim, fontSize = 11.sp)
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("已选 $count 项", color = Paper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("共 ${formatBytes(bytes)}", color = PaperDim, fontSize = 11.sp)
+                }
+                TextButton(onClick = onClear, enabled = enabled) { Text("清空", color = PaperDim, fontSize = 12.sp) }
+                TextButton(onClick = onDelete, enabled = enabled) {
+                    Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(16.dp), tint = Ember)
+                    Spacer(Modifier.size(4.dp))
+                    Text("删除", color = Ember, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onDownload,
+                    enabled = enabled,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NikonYellow,
+                        contentColor = Color(0xFF161200),
+                    ),
+                ) {
+                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("下载", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
             }
-            TextButton(onClick = onClear, enabled = enabled) { Text("清空", color = PaperDim, fontSize = 12.sp) }
-            TextButton(onClick = onDelete, enabled = enabled) {
-                Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(16.dp), tint = Ember)
-                Spacer(Modifier.size(4.dp))
-                Text("删除", color = Ember, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Button(
-                onClick = onDownload,
-                enabled = enabled,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = NikonYellow,
-                    contentColor = Color(0xFF161200),
-                ),
-            ) {
-                Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("保存为", color = PaperDim, fontSize = 11.sp)
+                Spacer(Modifier.size(8.dp))
+                QualityPill(
+                    label = "原图",
+                    selected = quality == TransferQuality.ORIGINAL,
+                    onClick = { onQuality(TransferQuality.ORIGINAL) },
+                )
                 Spacer(Modifier.size(6.dp))
-                Text("下载", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                QualityPill(
+                    label = "压缩 JPG · 约 2MP",
+                    selected = quality == TransferQuality.COMPRESSED,
+                    onClick = { onQuality(TransferQuality.COMPRESSED) },
+                )
+                if (quality == TransferQuality.COMPRESSED) {
+                    Spacer(Modifier.size(8.dp))
+                    Text("视频仍原文件", color = PaperDim, fontSize = 10.sp, maxLines = 1)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun QualityPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .height(28.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) NikonYellow else Ink)
+            .border(
+                width = 1.dp,
+                color = if (selected) NikonYellow else NikonLinkTheme.colors.line,
+                shape = RoundedCornerShape(9.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (selected) Color(0xFF161200) else PaperDim,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+        )
     }
 }
 
