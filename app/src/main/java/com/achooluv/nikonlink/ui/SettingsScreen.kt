@@ -90,6 +90,8 @@ import com.achooluv.nikonlink.update.UpdateChecker
 import com.achooluv.nikonlink.update.UpdateInfo
 import com.achooluv.nikonlink.update.UpdateManager
 
+internal const val SETTINGS_PAGE_USAGE = "USAGE"
+
 /** Detail pages settings drills into. */
 private enum class SettingsPage(val title: String) {
     USAGE("使用方式"),
@@ -101,7 +103,11 @@ private enum class SettingsPage(val title: String) {
 }
 
 @Composable
-fun SettingsScreen(repo: NikonLinkRepository) {
+fun SettingsScreen(
+    repo: NikonLinkRepository,
+    initialPageKey: String? = null,
+    onInitialPageConsumed: (() -> Unit)? = null,
+) {
     val settings = repo.settings
     val autoPull by settings.autoPull.collectAsStateWithLifecycle()
     val keepAlive by settings.keepAlive.collectAsStateWithLifecycle()
@@ -125,6 +131,12 @@ fun SettingsScreen(repo: NikonLinkRepository) {
     // Drill-down navigation: the list never changes height, each section is a page.
     var pageName by rememberSaveable { mutableStateOf<String?>(null) }
     val page = pageName?.let { name -> SettingsPage.entries.firstOrNull { it.name == name } }
+    LaunchedEffect(initialPageKey) {
+        if (initialPageKey != null) {
+            pageName = initialPageKey
+            onInitialPageConsumed?.invoke()
+        }
+    }
 
     val versionName = BuildConfig.VERSION_NAME
     val updates = remember { UpdateManager.get(context) }
@@ -212,6 +224,7 @@ fun SettingsScreen(repo: NikonLinkRepository) {
                 onChunk = { settings.setChunkSize(it) },
                 onTransferQuality = { settings.setTransferQuality(it) },
                 onCloudEnabled = { settings.setCloudEnabled(it) },
+                onConnectionModeChange = { settings.setMode(it) },
                 onKeepAlive = {
                     settings.setKeepAlive(it)
                     repo.restartKeepAlive()
@@ -415,6 +428,7 @@ private fun SettingsDetail(
     onChunk: (Int) -> Unit,
     onTransferQuality: (TransferQuality) -> Unit,
     onCloudEnabled: (Boolean) -> Unit,
+    onConnectionModeChange: (ConnectMode) -> Unit,
     onKeepAlive: (Boolean) -> Unit,
     onKeepAliveSeconds: (Int) -> Unit,
     onRawThumbs: (Boolean) -> Unit,
@@ -450,7 +464,10 @@ private fun SettingsDetail(
         ) {
             Spacer(Modifier.height(10.dp))
             when (page) {
-                SettingsPage.USAGE -> UsagePanel(connectionMode = connectionMode)
+                SettingsPage.USAGE -> UsagePanel(
+                    connectionMode = connectionMode,
+                    onConnectionModeChange = onConnectionModeChange,
+                )
                 SettingsPage.TRANSPORT -> TransportPanel(
                     autoPull = autoPull,
                     eventsSupported = eventsSupported,
@@ -498,10 +515,13 @@ private fun SettingsDetail(
 }
 
 @Composable
-private fun UsagePanel(connectionMode: ConnectMode) {
-    // The guide switch is documentation-only and never changes the real mode.
-    var guideModeName by rememberSaveable { mutableStateOf(connectionMode.name) }
-    val guideMode = ConnectMode.entries.firstOrNull { it.name == guideModeName } ?: connectionMode
+private fun UsagePanel(
+    connectionMode: ConnectMode,
+    onConnectionModeChange: (ConnectMode) -> Unit,
+) {
+    // The mode selector here is the real connection-mode switch; the connect
+    // page just links here and follows whatever is chosen.
+    val guideMode = connectionMode
     var expandedKey by rememberSaveable { mutableStateOf<String?>(null) }
     val steps = if (guideMode == ConnectMode.AP) threeStepAp else threeStepSta
     val details = (if (guideMode == ConnectMode.AP) tutorialSectionsAp else tutorialSectionsSta)
@@ -509,20 +529,22 @@ private fun UsagePanel(connectionMode: ConnectMode) {
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Spacer(Modifier.height(4.dp))
+        Caption("连接方式")
+        Spacer(Modifier.height(8.dp))
+        ModeSelectorRow(
+            mode = connectionMode,
+            onChange = onConnectionModeChange,
+        )
+        Spacer(Modifier.height(10.dp))
         Text(
             if (guideMode == ConnectMode.AP) {
-                "相机热点模式：手机直接连相机，照着三步做一遍即可。"
+                "相机热点：手机直接连相机。切换后连接页立即按当前方式连接。"
             } else {
-                "同一 Wi-Fi 模式：相机和手机都连路由器，连上后手机还能正常上网。"
+                "同一 Wi-Fi：相机和手机都连路由器，连上后手机还能正常上网。切换后连接页立即生效。"
             },
             color = NikonLinkTheme.colors.dim,
             fontSize = 12.sp,
             lineHeight = 18.sp,
-        )
-        Spacer(Modifier.height(12.dp))
-        ModeSelectorRow(
-            mode = guideMode,
-            onChange = { guideModeName = it.name },
         )
         Spacer(Modifier.height(16.dp))
 

@@ -4,7 +4,7 @@
 
 **尼康图传 NikonLink · 简单易用 · 稳定连接 · 极速传图 · 云创滤镜 · 全功能遥控**
 
-尼康 Z 系列相机的无线图传：手机浏览、下载照片 / RAW / 视频（支持原图与 SnapBridge 风格的压缩 JPG 即时分享），实时取景、点屏对焦、遥控快门、间隔拍摄；内置尼康云创滤镜库，可直接在照片上试色并导出 JPEG。支持相机热点（AP）与同一 Wi-Fi（STA）；底部为「连接 / 浏览 / 遥控 / 云创 / 设置」栏目，遥控取景默认自动画质，尼康云创可在设置里一键开关，适用于 Z50II、Z6II、Z6III、Z8、Z9、Z5II、Z7II、Zf、Z30 等机型，也是 SnapBridge 的替代方案。
+尼康 Z 系列相机的无线图传：手机浏览、下载照片 / RAW / 视频（支持原图与 SnapBridge 风格的压缩 JPG 即时分享），实时取景、点屏对焦、遥控快门、间隔拍摄；内置尼康云创滤镜库，可直接在照片上试色并导出 JPEG。支持相机热点（AP）与同一 Wi-Fi（STA）；界面采用**思源黑体（Source Han Sans / Noto Sans SC）**。底部为「连接 / 浏览 / 遥控 / 云创 / 设置」栏目，连接方式在「设置 → 使用方式」中选择，遥控取景为横屏全屏相机式界面并默认自动画质，尼康云创可在设置里一键开关，适用于 Z50II、Z6II、Z6III、Z8、Z9、Z5II、Z7II、Zf、Z30 等机型，也是 SnapBridge 的替代方案。
 
 *Nikon Z wireless tethering & photo transfer for Android (Kotlin, PTP/IP).*
 <p align="center">

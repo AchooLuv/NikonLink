@@ -6,8 +6,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,41 +96,38 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Remote shutter page: live view fills a 3:2 frame, camera parameters sit in an
- * aligned on-image overlay (tap one to drag a ruler), shutter below.
+ * Full-screen landscape viewfinder: top bar shows the current exposure values,
+ * adjustable parameters sit directly above the shutter bar, and the shutter row
+ * carries AF / shutter / tools. No title, model or page chrome.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: (() -> Unit)? = null) {
-    val identity by repo.identity.collectAsStateWithLifecycle()
+fun RemoteCaptureScreen(repo: NikonLinkRepository, onExit: (() -> Unit)? = null) {
     val capture by repo.captureState.collectAsStateWithLifecycle()
     val note by repo.captureNote.collectAsStateWithLifecycle()
     val info by repo.remoteInfo.collectAsStateWithLifecycle()
     val liveState by repo.liveView.collectAsStateWithLifecycle()
-    val autoQuality by repo.settings.liveViewAuto.collectAsStateWithLifecycle()
-    val previewLevel by repo.previewLevel.collectAsStateWithLifecycle()
     val selfTimer by repo.settings.selfTimerSeconds.collectAsStateWithLifecycle()
     val gridLines by repo.settings.gridLines.collectAsStateWithLifecycle()
     val peaking by repo.settings.focusPeaking.collectAsStateWithLifecycle()
     val intervalState by repo.interval.collectAsStateWithLifecycle()
-    val showGrid by repo.settings.showGrid.collectAsStateWithLifecycle()
-    val showPeaking by repo.settings.showPeaking.collectAsStateWithLifecycle()
-    val showWb by repo.settings.showWb.collectAsStateWithLifecycle()
-    val showDrive by repo.settings.showDrive.collectAsStateWithLifecycle()
-    val showInterval by repo.settings.showInterval.collectAsStateWithLifecycle()
-    val showTimer by repo.settings.showTimer.collectAsStateWithLifecycle()
     val controls by repo.controls.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var showModels by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<NikonLinkRepository.CameraControl?>(null) }
     var editingDelay by remember { mutableStateOf(false) }
     var editingInterval by remember { mutableStateOf(false) }
     var showTools by remember { mutableStateOf(false) }
     var focusMark by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var afPressed by remember { mutableStateOf(false) }
+    val afScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (afPressed) 0.9f else 1f,
+        label = "afScale",
+    )
+    val busy = capture == NikonLinkRepository.CaptureState.Busy
 
-    BackHandler(enabled = onClose != null) { onClose?.invoke() }
+    BackHandler(enabled = onExit != null) { onExit?.invoke() }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -147,354 +148,275 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: (() -> Unit)? = null
         }
     }
 
+    // Lock this screen to landscape and hide the system bars while the camera
+    // viewfinder is visible; restore both as soon as the user leaves.
+    DisposableEffect(Unit) {
+        val activity = context as? android.app.Activity
+        val window = activity?.window
+        val controller = window?.let {
+            androidx.core.view.WindowCompat.getInsetsController(it, it.decorView)
+        }
+        val previousOrientation = activity?.requestedOrientation
+        val previousBehavior = controller?.systemBarsBehavior
+        activity?.requestedOrientation =
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (controller != null) {
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (controller != null) {
+                controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                if (previousBehavior != null) controller.systemBarsBehavior = previousBehavior
+            }
+            if (previousOrientation != null) activity?.requestedOrientation = previousOrientation
+        }
+    }
+
     LaunchedEffect(focusMark) {
         if (focusMark != null) {
             kotlinx.coroutines.delay(1500)
             focusMark = null
         }
     }
-    var afPressed by remember { mutableStateOf(false) }
-    val afScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (afPressed) 0.9f else 1f,
-        label = "afScale",
-    )
-    val busy = capture == NikonLinkRepository.CaptureState.Busy
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Ink)
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onClose != null) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Paper)
-                }
-            }
-            val levelNames = listOf("流畅", "标准", "高画质")
-            Column(Modifier.weight(1f).padding(start = if (onClose == null) 4.dp else 0.dp)) {
-                Text(
-                    "遥控拍摄",
-                    color = Paper,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp,
+
+    val statusText = when {
+        intervalState.running -> {
+            if (intervalState.total > 0) "间隔拍摄 ${intervalState.shot}/${intervalState.total}"
+            else "间隔拍摄 第 ${intervalState.shot} 张"
+        }
+        else -> note
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        LiveViewport(
+            repo = repo,
+            liveState = liveState,
+            gridLines = gridLines,
+            peaking = peaking,
+            onFocus = { offset, width, height ->
+                focusMark = offset
+                repo.focusAt(offset.x / width, offset.y / height)
+            },
+        )
+
+        val mark = focusMark
+        if (mark != null) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val half = 10.dp.toPx()
+                val stroke = 1.5.dp.toPx()
+                drawRect(
+                    color = NikonYellow,
+                    topLeft = androidx.compose.ui.geometry.Offset(mark.x - half, mark.y - half),
+                    size = androidx.compose.ui.geometry.Size(half * 2, half * 2),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
                 )
-                Text(
-                    listOfNotNull(
-                        identity?.model?.takeIf { it.isNotBlank() },
-                        if (autoQuality) "自动画质 · ${levelNames.getOrElse(previewLevel) { "—" }}" else null,
-                    ).joinToString(" · "),
-                    color = NikonLinkTheme.colors.dim,
-                    fontSize = 12.sp,
-                )
-            }
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .combinedClickable(
-                        onClick = { showModels = true },
-                        onLongClick = {
-                            repo.probeWritableProps()
-                            android.widget.Toast.makeText(context, "正在探测可写参数，结果见日志", android.widget.Toast.LENGTH_SHORT).show()
-                        },
-                    )
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                Text("机型支持", color = NikonLinkTheme.colors.dim, fontSize = 12.sp)
-            }
-            IconButton(onClick = { showTools = true }) {
-                Icon(Icons.Rounded.Tune, contentDescription = "遥拍页设置", tint = PaperDim)
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        // Top overlay: only the current exposure values (plus a bare back icon).
         Box(
             Modifier
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .aspectRatio(3f / 2f)
-                .clip(RoundedCornerShape(16.dp))
-                .background(InkRaised),
-            contentAlignment = Alignment.Center,
+                .background(
+                    Brush.verticalGradient(listOf(Color(0xCC000000), Color(0x00000000))),
+                )
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            LiveViewport(
-                repo = repo,
-                liveState = liveState,
-                gridLines = gridLines,
-                peaking = peaking,
-                onFocus = { offset, width, height ->
-                    focusMark = offset
-                    repo.focusAt(offset.x / width, offset.y / height)
-                },
-            )
-            val mark = focusMark
-            if (mark != null) {
-                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                    val half = 10.dp.toPx()
-                    val stroke = 1.5.dp.toPx()
-                    drawRect(
-                        color = NikonYellow,
-                        topLeft = androidx.compose.ui.geometry.Offset(mark.x - half, mark.y - half),
-                        size = androidx.compose.ui.geometry.Size(half * 2, half * 2),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
+            if (onExit != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x66000000))
+                        .clickable { onExit() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
             val modeControl = controls.find { it.key == "mode" }
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
-                    .then(
-                        if (modeControl?.writable == true) Modifier.clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            editing = modeControl
-                        } else Modifier,
-                    )
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    modeControl?.let { repo.controlLabel(it) } ?: (info?.mode ?: "—"),
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
             Row(
-                Modifier.align(Alignment.TopEnd).padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.align(Alignment.Center),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val wbControl = controls.find { it.key == "wb" }
-                val driveControl = controls.find { it.key == "drive" }
-                if (showInterval) {
-                    ToolIcon(
-                        icon = Icons.Rounded.Timelapse,
-                        description = "间隔拍摄",
-                        active = intervalState.running,
-                        onClick = {
-                            if (intervalState.running) repo.stopInterval() else editingInterval = true
-                        },
-                    )
-                }
-                if (showGrid) {
-                    ToolIcon(
-                        icon = Icons.Rounded.GridOn,
-                        description = "网格线",
-                        active = gridLines,
-                        onClick = { repo.settings.setGridLines(!gridLines) },
-                    )
-                }
-                if (showPeaking) {
-                    ToolIcon(
-                        icon = Icons.Rounded.CenterFocusStrong,
-                        description = "峰值对焦",
-                        active = peaking,
-                        onClick = { repo.settings.setFocusPeaking(!peaking) },
-                    )
-                }
-                if (showWb) {
-                    ToolIcon(
-                        icon = Icons.Rounded.WbSunny,
-                        description = "白平衡",
-                        active = (wbControl?.current ?: 2) != 2,
-                        onClick = { if (wbControl?.writable == true) editing = wbControl },
-                    )
-                }
-                if (showDrive) {
-                    ToolIcon(
-                        icon = Icons.Rounded.BurstMode,
-                        description = "驱动模式",
-                        active = (driveControl?.current ?: 1) != 1,
-                        onClick = { if (driveControl?.writable == true) editing = driveControl },
-                    )
-                }
-                if (showTimer) {
-                    SelfTimerPill(seconds = selfTimer, onClick = { editingDelay = true }, active = selfTimer != 0)
-                }
-            }
-
-            // Camera-style OSD: main row + secondary row under one gradient.
-            Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))),
-                    ),
-            ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                val cells = listOf(
-                    Triple("aperture", "光圈", info?.aperture),
-                    Triple("iso", "ISO", info?.iso),
-                    Triple("shutter", "快门", info?.shutter),
-                    Triple("ev", "曝光补偿", null),
+                TopValue(
+                    label = "挡位",
+                    value = modeControl?.let { repo.controlLabel(it) } ?: (info?.mode ?: "—"),
+                    accent = true,
                 )
-                cells.forEach { (key, label, fallback) ->
-                    val control = controls.find { it.key == key }
-                    val writable = control?.writable == true
-                    // Exposure compensation has no effect on exposure in M on Nikon bodies.
-                    val evBlocked = key == "ev" &&
-                        (controls.find { it.key == "mode" }?.current == 1 || info?.mode == "M")
-                    OsdCell(
-                        label = label,
-                        value = repo.controlLabel(control) ?: (fallback ?: "—"),
-                        enabled = writable && !evBlocked,
-                        onClick = if (writable) {
-                            {
-                                if (evBlocked) {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "M 挡下曝光补偿只影响测光，不改变曝光",
-                                        android.widget.Toast.LENGTH_SHORT,
-                                    ).show()
-                                } else {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    editing = control
-                                }
-                            }
-                        } else null,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                OsdCell(
-                    label = "焦段",
-                    value = info?.focal ?: "—",
-                    enabled = false,
-                    onClick = null,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+                TopValue("光圈", info?.aperture ?: "—")
+                TopValue("ISO", info?.iso ?: "—")
+                TopValue("快门", info?.shutter ?: "—")
+                TopValue("曝光补偿", repo.controlLabel(controls.find { it.key == "ev" }))
+                TopValue("焦段", info?.focal ?: "—")
             }
         }
 
-        Spacer(Modifier.weight(1f))
-        Text(
-            if (intervalState.running) {
-                if (intervalState.total > 0) "间隔拍摄 ${intervalState.shot}/${intervalState.total}"
-                else "间隔拍摄 第 ${intervalState.shot} 张（不限张数）"
-            }
-            else note ?: "轻触快门拍摄",
-            modifier = Modifier.fillMaxWidth(),
-            color = when (capture) {
-                NikonLinkRepository.CaptureState.Failed -> Ember
-                NikonLinkRepository.CaptureState.Done -> Mint
-                else -> NikonLinkTheme.colors.dim
-            },
-            fontSize = 12.sp,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(14.dp))
-
-        Box(
-            Modifier.fillMaxWidth().padding(bottom = 26.dp),
-            contentAlignment = Alignment.Center,
+        // Bottom overlay: adjustment strip above the shutter bar.
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0x00000000), Color(0xD9000000), Color(0xFF000000)),
+                    ),
+                )
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(64.dp)
-                    .graphicsLayer {
-                        scaleX = afScale
-                        scaleY = afScale
-                    }
-                    .clip(CircleShape)
-                    .background(if (afPressed) NikonYellow.copy(alpha = 0.18f) else InkRaised)
-                    .border(
-                        1.5.dp,
-                        when {
-                            busy -> PaperDim
-                            afPressed -> NikonYellow
-                            else -> Color(0x99FFFFFF)
-                        },
-                        CircleShape,
-                    )
-                    .pointerInput(busy) {
-                        awaitEachGesture {
-                            if (busy) return@awaitEachGesture
-                            awaitFirstDown().also { it.consume() }
-                            afPressed = true
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            repo.afOn()
-                            try {
-                                waitForUpOrCancellation()
-                            } finally {
-                                afPressed = false
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
+            if (!statusText.isNullOrBlank()) {
                 Text(
-                    "AF",
-                    color = when {
-                        busy -> PaperDim
-                        afPressed -> NikonYellow
-                        else -> Paper
+                    statusText,
+                    color = when (capture) {
+                        NikonLinkRepository.CaptureState.Failed -> Ember
+                        NikonLinkRepository.CaptureState.Done -> Mint
+                        else -> Color.White
                     },
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
-            Box(
-                Modifier
-                    .size(92.dp)
-                    .clip(CircleShape)
-                    .border(3.dp, if (busy) PaperDim else NikonYellow, CircleShape)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            awaitFirstDown().also { it.consume() }
-                            var burst = false
-                            val starter = scope.launch {
-                                delay(280)
-                                if (!repo.driveIsContinuousNow()) return@launch
-                                burst = true
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                repo.startBurst()
-                            }
-                            try {
-                                waitForUpOrCancellation()
-                            } finally {
-                                starter.cancel()
-                                if (burst) repo.stopBurst()
-                            }
-                            if (!burst) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                repo.capture()
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
+            ParameterAdjustBar(
+                controls = controls,
+                info = info,
+                repo = repo,
+                haptics = haptics,
+                onEdit = { editing = it },
+            )
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.fillMaxWidth().height(80.dp)) {
+                // AF button (left)
                 Box(
                     Modifier
-                        .size(72.dp)
+                        .align(Alignment.CenterStart)
+                        .size(50.dp)
+                        .graphicsLayer {
+                            scaleX = afScale
+                            scaleY = afScale
+                        }
                         .clip(CircleShape)
-                        .background(InkRaised),
+                        .background(if (afPressed) NikonYellow.copy(alpha = 0.18f) else Color(0x4D000000))
+                        .border(
+                            1.5.dp,
+                            when {
+                                busy -> PaperDim
+                                afPressed -> NikonYellow
+                                else -> Color(0x99FFFFFF)
+                            },
+                            CircleShape,
+                        )
+                        .pointerInput(busy) {
+                            awaitEachGesture {
+                                if (busy) return@awaitEachGesture
+                                awaitFirstDown().also { it.consume() }
+                                afPressed = true
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                repo.afOn()
+                                try {
+                                    waitForUpOrCancellation()
+                                } finally {
+                                    afPressed = false
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "AF",
+                        color = when {
+                            busy -> PaperDim
+                            afPressed -> NikonYellow
+                            else -> Color.White
+                        },
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                // Shutter (centre)
+                Box(
+                    Modifier
+                        .align(Alignment.Center)
+                        .size(78.dp)
+                        .clip(CircleShape)
+                        .border(2.5.dp, if (busy) PaperDim else NikonYellow, CircleShape)
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown().also { it.consume() }
+                                var burst = false
+                                val starter = scope.launch {
+                                    delay(280)
+                                    if (!repo.driveIsContinuousNow()) return@launch
+                                    burst = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    repo.startBurst()
+                                }
+                                try {
+                                    waitForUpOrCancellation()
+                                } finally {
+                                    starter.cancel()
+                                    if (burst) repo.stopBurst()
+                                }
+                                if (!burst) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    repo.capture()
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(60.dp)
+                            .clip(CircleShape)
+                            .background(InkRaised),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.PhotoCamera,
+                            contentDescription = "拍摄",
+                            tint = if (busy) PaperDim else NikonYellow,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+
+                // Tools (right)
+                Box(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x4D000000))
+                        .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                        .clickable { showTools = true },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Rounded.PhotoCamera,
-                        contentDescription = "拍摄",
-                        tint = if (busy) PaperDim else NikonYellow,
-                        modifier = Modifier.size(32.dp),
+                        Icons.Rounded.Tune,
+                        contentDescription = "工具",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp),
                     )
                 }
             }
         }
     }
 
-    if (showModels) LiveViewModelsDialog(onDismiss = { showModels = false })
     editing?.let { control ->
         ModalBottomSheet(
             onDismissRequest = { editing = null },
@@ -519,7 +441,17 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: (() -> Unit)? = null
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = InkRaised,
         ) {
-            RemoteToolsSheet(repo = repo, onDismiss = { showTools = false })
+            RemoteToolsSheet(
+                repo = repo,
+                onPickInterval = {
+                    showTools = false
+                    editingInterval = true
+                },
+                onPickDelay = {
+                    showTools = false
+                    editingDelay = true
+                },
+            )
         }
     }
     if (editingInterval) {
@@ -557,6 +489,84 @@ fun RemoteCaptureScreen(repo: NikonLinkRepository, onClose: (() -> Unit)? = null
                     editingDelay = false
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun TopValue(label: String, value: String, accent: Boolean = false) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, color = Color(0xB3FFFFFF), fontSize = 10.sp)
+        Text(
+            value,
+            color = if (accent) NikonYellow else Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Tap-to-adjust parameter chips shown directly above the shutter row. */
+@Composable
+private fun ParameterAdjustBar(
+    controls: List<NikonLinkRepository.CameraControl>,
+    info: NikonLinkRepository.RemoteInfo?,
+    repo: NikonLinkRepository,
+    haptics: androidx.compose.ui.hapticfeedback.HapticFeedback,
+    onEdit: (NikonLinkRepository.CameraControl) -> Unit,
+) {
+    val keys = listOf("mode", "aperture", "iso", "ev", "wb", "drive")
+    val items = keys.mapNotNull { key -> controls.find { it.key == key } }
+    if (items.isEmpty()) return
+    val modeControl = controls.find { it.key == "mode" }
+    val context = LocalContext.current
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEach { control ->
+                val evBlocked = control.key == "ev" &&
+                    (modeControl?.current == 1 || info?.mode == "M")
+                val enabled = control.writable && !evBlocked
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x73000000))
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp))
+                        .clickable {
+                            if (!control.writable) return@clickable
+                            if (evBlocked) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "M 挡下曝光补偿只影响测光，不改变曝光",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onEdit(control)
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        control.label,
+                        color = if (enabled) Color(0xB3FFFFFF) else Color(0x66FFFFFF),
+                        fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        repo.controlLabel(control),
+                        color = if (enabled) NikonYellow else Color(0x66FFFFFF),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -642,8 +652,16 @@ private fun PickChip(label: String, selected: Boolean, onClick: () -> Unit) {
 
 
 @Composable
-private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
+private fun RemoteToolsSheet(
+    repo: NikonLinkRepository,
+    onPickInterval: () -> Unit,
+    onPickDelay: () -> Unit,
+) {
     val s = repo.settings
+    val grid by s.gridLines.collectAsStateWithLifecycle()
+    val peak by s.focusPeaking.collectAsStateWithLifecycle()
+    val selfTimer by s.selfTimerSeconds.collectAsStateWithLifecycle()
+    val intervalState by repo.interval.collectAsStateWithLifecycle()
     Column(
         Modifier
             .fillMaxWidth()
@@ -651,28 +669,48 @@ private fun RemoteToolsSheet(repo: NikonLinkRepository, onDismiss: () -> Unit) {
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
     ) {
         Text("工具", color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        Text("默认全部关闭，打开后才会在画面上出现图标", color = NikonLinkTheme.colors.dim, fontSize = 11.sp)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
         QualityRow(s, repo)
-        ToolRow(Icons.Rounded.Timelapse, "间隔拍摄", s.showInterval.collectAsStateWithLifecycle().value) {
-            s.setShowInterval(it)
-        }
-        ToolRow(Icons.Rounded.GridOn, "网格线", s.showGrid.collectAsStateWithLifecycle().value) {
-            s.setShowGrid(it)
-        }
-        ToolRow(Icons.Rounded.CenterFocusStrong, "峰值对焦", s.showPeaking.collectAsStateWithLifecycle().value) {
-            s.setShowPeaking(it)
-        }
-        ToolRow(Icons.Rounded.WbSunny, "白平衡", s.showWb.collectAsStateWithLifecycle().value) {
-            s.setShowWb(it)
-        }
-        ToolRow(Icons.Rounded.BurstMode, "驱动模式", s.showDrive.collectAsStateWithLifecycle().value) {
-            s.setShowDrive(it)
-        }
-        ToolRow(Icons.Rounded.Timer, "延迟拍摄", s.showTimer.collectAsStateWithLifecycle().value) {
-            s.setShowTimer(it)
-        }
+        ToolRow(Icons.Rounded.GridOn, "网格线", grid) { s.setGridLines(it) }
+        ToolRow(Icons.Rounded.CenterFocusStrong, "峰值对焦", peak) { s.setFocusPeaking(it) }
+        ToolAction(
+            icon = Icons.Rounded.Timelapse,
+            label = if (intervalState.running) {
+                "停止间隔拍摄（已拍 ${intervalState.shot} 张）"
+            } else {
+                "间隔拍摄设置"
+            },
+            onClick = {
+                if (intervalState.running) repo.stopInterval() else onPickInterval()
+            },
+        )
+        ToolAction(
+            icon = Icons.Rounded.Timer,
+            label = "延迟拍摄：" + if (selfTimer == 0) "关闭" else "${selfTimer}s",
+            onClick = onPickDelay,
+        )
         Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun ToolAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = PaperDim, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(label, color = Paper, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text("›", color = PaperDim, fontSize = 18.sp)
     }
 }
 

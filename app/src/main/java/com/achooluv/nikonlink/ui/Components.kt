@@ -55,7 +55,7 @@ fun Caption(text: String, color: Color = NikonLinkTheme.colors.dim) {
         text = text,
         color = color,
         fontSize = 11.sp,
-        letterSpacing = 0.8.sp,
+        letterSpacing = 0.3.sp,
         fontWeight = FontWeight.Medium,
     )
 }
@@ -72,7 +72,6 @@ fun SectionTitle(text: String) {
             color = Paper,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 1.2.sp,
         )
     }
 }

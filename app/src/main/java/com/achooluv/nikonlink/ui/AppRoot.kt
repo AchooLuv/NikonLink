@@ -82,6 +82,7 @@ private enum class RootTab(val key: String, val label: String, val icon: ImageVe
 @Composable
 fun AppRoot(repo: NikonLinkRepository) {
     var tabKey by rememberSaveable { mutableStateOf(RootTab.CONNECT.key) }
+    var settingsPageRequest by rememberSaveable { mutableStateOf<String?>(null) }
     val cloudEnabled by repo.settings.cloudEnabled.collectAsStateWithLifecycle()
     val tabs = remember(cloudEnabled) {
         RootTab.entries.filter { it != RootTab.CLOUD || cloudEnabled }
@@ -135,6 +136,7 @@ fun AppRoot(repo: NikonLinkRepository) {
         .collectAsStateWithLifecycle(initialValue = false)
     val activity = LocalContext.current as? Activity
     val keepAwake = transferring || (activeTab == RootTab.REMOTE && connected)
+    val remoteFullScreen = activeTab == RootTab.REMOTE && connected
     LaunchedEffect(keepAwake) {
         val window = activity?.window ?: return@LaunchedEffect
         if (keepAwake) {
@@ -150,53 +152,69 @@ fun AppRoot(repo: NikonLinkRepository) {
             containerColor = Ink,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                Column {
-                    HorizontalDivider(thickness = 1.dp, color = InkLine)
-                    NavigationBar(
-                        containerColor = InkRaised,
-                        tonalElevation = 0.dp,
-                    ) {
-                        tabs.forEach { tab ->
-                            val selected = tab == activeTab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { tabKey = tab.key },
-                                icon = { Icon(tab.icon, contentDescription = null) },
-                                label = {
-                                    Text(
-                                        tab.label,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Color(0xFF161200),
-                                    selectedTextColor = NikonYellow,
-                                    indicatorColor = NikonYellow,
-                                    unselectedIconColor = PaperDim,
-                                    unselectedTextColor = PaperDim,
-                                ),
-                            )
+                if (!remoteFullScreen) {
+                    Column {
+                        HorizontalDivider(thickness = 1.dp, color = InkLine)
+                        NavigationBar(
+                            containerColor = InkRaised,
+                            tonalElevation = 0.dp,
+                        ) {
+                            tabs.forEach { tab ->
+                                val selected = tab == activeTab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { tabKey = tab.key },
+                                    icon = { Icon(tab.icon, contentDescription = null) },
+                                    label = {
+                                        Text(
+                                            tab.label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = Color(0xFF161200),
+                                        selectedTextColor = NikonYellow,
+                                        indicatorColor = NikonYellow,
+                                        unselectedIconColor = PaperDim,
+                                        unselectedTextColor = PaperDim,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
             },
         ) { inner ->
-            Box(Modifier.fillMaxSize().padding(inner).statusBarsPadding()) {
+            Box(
+                if (remoteFullScreen) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier.fillMaxSize().padding(inner).statusBarsPadding()
+                },
+            ) {
                 tabStates.SaveableStateProvider(activeTab.key) {
                     when (activeTab) {
                         RootTab.CONNECT -> ConnectScreen(
                             repo = repo,
                             onRemote = { tabKey = RootTab.REMOTE.key },
+                            onOpenConnectionMethod = {
+                                settingsPageRequest = SETTINGS_PAGE_USAGE
+                                tabKey = RootTab.SETTINGS.key
+                            },
                         )
                         RootTab.BROWSE -> BrowseScreen(repo, onFilterImage = { filterImage = it })
                         RootTab.REMOTE -> if (connected) {
-                            RemoteCaptureScreen(repo = repo)
+                            RemoteCaptureScreen(repo = repo, onExit = { tabKey = RootTab.CONNECT.key })
                         } else {
                             RemoteEmptyState(onConnect = { tabKey = RootTab.CONNECT.key })
                         }
                         RootTab.CLOUD -> CloudScreen(onTry = { tryOnRecipe = it })
-                        RootTab.SETTINGS -> SettingsScreen(repo)
+                        RootTab.SETTINGS -> SettingsScreen(
+                            repo = repo,
+                            initialPageKey = settingsPageRequest,
+                            onInitialPageConsumed = { settingsPageRequest = null },
+                        )
                     }
                 }
             }

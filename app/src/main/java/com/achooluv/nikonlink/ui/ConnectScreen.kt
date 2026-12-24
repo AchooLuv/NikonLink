@@ -71,6 +71,7 @@ import com.achooluv.nikonlink.data.SettingsStore
 fun ConnectScreen(
     repo: NikonLinkRepository,
     onRemote: () -> Unit,
+    onOpenConnectionMethod: () -> Unit,
 ) {
     val state by repo.state.collectAsStateWithLifecycle()
     val identity by repo.identity.collectAsStateWithLifecycle()
@@ -88,7 +89,7 @@ fun ConnectScreen(
 
     Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(6.dp))
-        ScreenHeader("连接", "尼康 Z 系列无线图传 · 相机直连，不经过电脑")
+        ScreenHeader("连接")
 
         Column(
             Modifier
@@ -111,30 +112,35 @@ fun ConnectScreen(
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(6.dp))
+            if (statusSubtitle(state, mode).isNotBlank()) Spacer(Modifier.height(6.dp))
         }
-        Text(
-            statusSubtitle(state, mode),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp),
-            color = NikonLinkTheme.colors.dim,
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-            textAlign = TextAlign.Center,
-        )
+        if (statusSubtitle(state, mode).isNotBlank()) {
+            Text(
+                statusSubtitle(state, mode),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp),
+                color = if (state is ConnState.Error) Ember.copy(alpha = 0.85f) else NikonLinkTheme.colors.dim,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
 
-        Spacer(Modifier.height(18.dp))
-        ModeSelectorRow(
-            mode = mode,
-            onChange = {
-                settings.setMode(it)
-                // Drop a stale error from the previous mode so the page starts clean.
-                if (state is ConnState.Error) repo.cancelConnect()
-            },
-            enabled = !connected && !busy,
-            modifier = Modifier.padding(horizontal = 20.dp),
-        )
+        Spacer(Modifier.height(10.dp))
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                "连接方式查看",
+                color = NikonYellow,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenConnectionMethod)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(16.dp))
         Column(Modifier.padding(horizontal = 20.dp)) {
             if (connected) {
                 // Hand-rolled so the label sits dead-centre while the hint lives in
@@ -237,14 +243,6 @@ fun ConnectScreen(
                         fontSize = 13.sp,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "三步连上相机教程在「设置 → 使用方式」",
-                    modifier = Modifier.fillMaxWidth(),
-                    color = NikonLinkTheme.colors.dim,
-                    fontSize = 11.sp,
-                    textAlign = TextAlign.Center,
-                )
             }
 
             if (state is ConnState.Error) {
@@ -753,13 +751,9 @@ private fun statusTitle(state: ConnState): String = when (state) {
 }
 
 private fun statusSubtitle(state: ConnState, mode: ConnectMode): String = when (state) {
-    is ConnState.Idle -> if (mode == ConnectMode.STA) {
-        "让相机连上同一个路由器 Wi-Fi，再点「扫描并连接」；找不到就用「手动 IP」。"
-    } else {
-        "打开相机 Wi-Fi，让手机连上相机热点后点「连接相机」。"
-    }
+    is ConnState.Idle -> ""
     is ConnState.Connecting -> state.step
-    is ConnState.Connected -> "相机会话已建立 · 轻触圆环进入遥控拍摄"
+    is ConnState.Connected -> "轻触圆环进入遥控"
     is ConnState.Reconnecting ->
         "第 ${state.attempt} 次重试，${state.waitSeconds} 秒后开始 · 点上方按钮可停止"
     is ConnState.Error -> state.message
