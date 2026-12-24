@@ -110,6 +110,14 @@ class PtpProtocolTest {
     }
 
     @Test
+    fun `vendor opcodes match libgphoto2 names`() {
+        assertEquals(0x9202, Ptp.OP_NIKON_END_LIVE_VIEW)
+        assertEquals(0x9206, Ptp.OP_NIKON_AF_DRIVE_CANCEL)
+        assertEquals(0x9428, Ptp.OP_NIKON_GET_LIVE_VIEW_IMAGE_EX)
+        assertEquals(0x9201, Ptp.OP_NIKON_START_LIVE_VIEW)
+    }
+
+    @Test
     fun `ptp string encodes length prefix and terminator`() {
         val encoded = encodePtpString("Z50II")
         assertEquals(6, encoded[0].toInt())

@@ -17,13 +17,14 @@
 
 | 指令 / 事件 | 参数 | 作用 | 状态 |
 |---|---|---|---|
-| `0x9439` | 9 / 13 | 进入 / 退出智能设备配对模式 | ✅ |
-| `0x952B` | 无 | 读取一次性配对码 | ✅ |
-| `0x935A` | `0x2001`（OK）/ `0x2002`（失败） | 完成配对，相机保存网络 | ✅ |
+| `0x9439` | 9 / 13 | 进入 / 退出智能设备配对模式（仅 Gen 3 / EXPEED 7 机型；Gen 2 上该码为 GetVendorCodes，Z6II 等机型不支持配对） | ✅ |
+| `0x952B` | 无 | 读取一次性配对码（Gen 3） | ✅ |
+| `0x935A` | `0x2001`（OK）/ `0x2002`（失败） | 完成配对，相机保存网络（Gen 3） | ✅ |
 | `0x9201` | 无 | StartLiveView | ✅ 返回 OK |
 | `0x90C2` | 1=交给主机 / 0=交还机身 | ChangeCameraMode | ✅ |
-| `0x9202` | 无 | EndLiveView（**不是** DeviceReady） | ✅ |
+| `0x9202` | 无 | EndLiveView（**不是** DeviceReady；此前代码误写为 `0x9206`，那是 AfDriveCancel） | ✅ |
 | `0x9203` | 无 | GetLiveViewImage（老机型取帧） | 兜底（Z50II 回 `0xA00B`） |
+| `0x9206` | 无 | AfDriveCancel（取消自动对焦，**不是** EndLiveView） | — |
 | `0x9428` | 无 | GetLiveViewImageEx（Z 系取帧） | ✅ 实测 33 KB/帧 |
 | `0x9435` | 1=主机控制 / 0=退出 | ChangeApplicationMode | ✅ 遥控写入门 |
 | `0xD1AC` / `0xD1BC` | u8 | 取景尺寸 / 压缩档 | ✅ |
@@ -72,10 +73,35 @@ PTP 数据类型码：`0x0001/0x0002` = INT8/UINT8，`0x0003/0x0004` = INT16/UIN
 遥控页每 2.5 秒单次读取上述属性（5 个事务），保持 OSD 与机身拨盘一致。
 **注意**：M 挡下曝光补偿只影响测光显示，不改变曝光值（机身行为），界面会将该项置灰并提示。
 
+### EXPEED 6 机型（Z 6II / Z 7II / Z 30 / Z fc）
+
+Z 6II 在 `GetDeviceInfo` 中上报型号 `Z 6_2`（Z 7II 为 `Z 7_2`），App 的
+`CameraProfile` 会归一化为 `Z6II` / `Z7II` 并识别为 **Gen 2**（EXPEED 6）：
+
+- 广告的指令集与 Z50II 基本一致：`0x9428 GetLiveViewImageEx`、`0x9435 ChangeApplicationMode`、
+  `0x90C2 ChangeCameraMode`、`0x90C8 DeviceReady`、`0x9207 InitiateCaptureRecInMedia`、
+  `0x101B GetPartialObject`、`0x90C4 GetLargeThumb` 均可用；取景帧是 512 字节 display-info 头 + JPEG
+  （客户端从 `FF D8 FF` 起截取，兼容两种头长）。
+- **没有** `0x9439` 配对模式 / `0x952B` / `0x935A`，配对只能由 SnapBridge 经蓝牙完成；
+  App 对 Gen 1 / Gen 2 跳过配对并提示直接连接，不再向相机发送不支持的 `0x9439(9)`。
+- **不能对 15740 做裸 TCP 预探测**：EXPEED 6 机身收到「连上后未完成 PTP 会话就关闭」的连接
+  会判定连接失败，严重时直接关闭相机热点并把后续 PTP 握手卡死。因此 AP 模式完全移除
+  `CameraDiscovery.probe()`，直接拨号保存的/默认的相机地址（`192.168.1.1`）；重连循环同样不探测。
+- 事件通道握手失败或中途断开只降级为 `eventsAvailable = false`，不再调用 `markDead()`
+  拖垮命令通道。
+- `Frame.writePacket` 将 8 字节头与载荷合并成一次 `write`，避免 TCP_NODELAY 把 PTP/IP
+  头拆成独立分段。
+- 重连前等待会话槽释放（约 600 ms）；若 `OpenSession` 返回 `0x201E SessionAlreadyOpen`，
+  先 `CloseSession` 再重开，避免旧会话残留导致之后所有事务返回 `0x2003`。
+- 退出遥控页发送 `0x9202 EndLiveView`（此前误用 `0x9206`，那只是 `AfDriveCancel`）。
+
+**相对重连的已知外部因素**：断开后 EXPEED 6 机身可能自动关闭热点，此时需在相机上重新进入
+「连接至智能设备 → Wi-Fi 连接 → 建立 Wi-Fi 连接」；SnapBridge 后台占用也会让新会话被拒。
+
 官方取景支持列表（NX Tether）：Z9 / Z8 / Z7II / Z7 / Z6III / Z6II / Z6 / Z5II / Z5IIC / Z50II / Z30 / Zf / ZR / D6 / D780；
 不支持：Z5 / Z50 / Zfc。
 
-配对后相机改由本机身份（`NikonLink (Android)`）识别，无需每次重走连接向导。
+配对后相机改由本机身份（`NikonLink (Android)`）识别，无需每次重走连接向导（仅 EXPEED 7 机型）。
 
 ## 构建
 
@@ -83,7 +109,7 @@ PTP 数据类型码：`0x0001/0x0002` = INT8/UINT8，`0x0003/0x0004` = INT16/UIN
 # JDK 17 + Android SDK 35
 ./gradlew :app:assembleRelease \
   -PkeystoreProperties=/absolute/path/to/keystore.properties   # 产物：app/build/outputs/apk/release/app-release.apk
-./gradlew :app:testDebugUnitTest    # 49 项测试，含进程内假相机的 PTP/IP 回环测试
+./gradlew :app:testDebugUnitTest    # 57 项测试，含进程内假相机的 PTP/IP 回环测试
 ```
 
 发布签名材料**不在仓库内**。签名密钥、口令与 `keystore.properties` 由维护者在仓库外保管，通过

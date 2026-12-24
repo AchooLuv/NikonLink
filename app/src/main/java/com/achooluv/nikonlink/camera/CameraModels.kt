@@ -43,18 +43,98 @@ data class CameraFile(
     }
 }
 
+/**
+ * Nikon body generation, as far as the connection and remote-control surface is
+ * concerned. EXPEED 6 bodies behave differently from newer EXPEED 7 bodies: a bare
+ * TCP probe to port 15740 tears down their Wi-Fi/PTP service, and only generation 3
+ * bodies expose the PTP smart-device pairing operations.
+ */
+enum class CameraGeneration {
+    /** Original Z 5 / Z 6 / Z 7 / Z 50 (EXPEED 6, generation 1 vendor surface). */
+    GEN1,
+
+    /** Z 6II / Z 7II / Z 30 / Z fc (EXPEED 6, generation 2 vendor surface). */
+    GEN2,
+
+    /** Z 8 / Z 9 / Z 6III / Z 5II / Z 50II / Zf / ZR (generation 3 vendor surface). */
+    GEN3,
+
+    /** Unrecognised body: keep the modern defaults. */
+    UNKNOWN,
+}
+
 /** Capability knobs that vary by body. */
 data class CameraProfile(
     val supportsPartialObject: Boolean,
     val supportsLargeThumb: Boolean,
+    val generation: CameraGeneration = CameraGeneration.UNKNOWN,
+    /** Friendly model name such as "Z6II" for the raw DeviceInfo string "Z 6_2". */
+    val displayName: String = "",
 ) {
+    /**
+     * True when the body exposes the PTP smart-device pairing ops (0x9439 pairing
+     * mode + 0x952B pairing code + 0x935A confirmation). Generation 1/2 bodies do
+     * not: pairing on those bodies happens outside PTP (or not at all) and joining
+     * the camera's Wi-Fi is the trust boundary.
+     */
+    val supportsPtpPairing: Boolean
+        get() = generation == CameraGeneration.GEN3 || generation == CameraGeneration.UNKNOWN
+
+    /** EXPEED 6 bodies drop/abort PTP/IP when a bare connect+close probe hits port 15740. */
+    val sensitiveToBareProbe: Boolean
+        get() = generation == CameraGeneration.GEN1 || generation == CameraGeneration.GEN2
+
     companion object {
-        /** Sensible defaults for Nikon Z bodies on Wi-Fi. */
+        /** Uppercase model token with vendor prefix and separators removed ("NIKON Z 6_2" -> "Z62"). */
+        private fun compact(model: String): String {
+            var s = model.uppercase(Locale.US).trim()
+            if (s.startsWith("NIKON")) s = s.removePrefix("NIKON").trim()
+            return s.replace(" ", "").replace("_", "").replace("-", "")
+        }
+
+        /**
+         * Known bodies keyed by [compact] token, with the name shown in the UI.
+         * Nikon reports the second-generation bodies with an underscore digit
+         * ("Z 6_2" for the Z 6II), which is why both spellings are listed.
+         */
+        private val KNOWN: Map<String, Pair<CameraGeneration, String>> = mapOf(
+            // Generation 1 (EXPEED 6)
+            "Z5" to (CameraGeneration.GEN1 to "Z5"),
+            "Z6" to (CameraGeneration.GEN1 to "Z6"),
+            "Z7" to (CameraGeneration.GEN1 to "Z7"),
+            "Z50" to (CameraGeneration.GEN1 to "Z50"),
+            // Generation 2 (EXPEED 6)
+            "Z62" to (CameraGeneration.GEN2 to "Z6II"),
+            "Z6II" to (CameraGeneration.GEN2 to "Z6II"),
+            "Z72" to (CameraGeneration.GEN2 to "Z7II"),
+            "Z7II" to (CameraGeneration.GEN2 to "Z7II"),
+            "Z30" to (CameraGeneration.GEN2 to "Z30"),
+            "ZFC" to (CameraGeneration.GEN2 to "Zfc"),
+            // Generation 3
+            "Z8" to (CameraGeneration.GEN3 to "Z8"),
+            "Z9" to (CameraGeneration.GEN3 to "Z9"),
+            "ZF" to (CameraGeneration.GEN3 to "Zf"),
+            "Z63" to (CameraGeneration.GEN3 to "Z6III"),
+            "Z6III" to (CameraGeneration.GEN3 to "Z6III"),
+            "Z52" to (CameraGeneration.GEN3 to "Z5II"),
+            "Z5II" to (CameraGeneration.GEN3 to "Z5II"),
+            "Z52C" to (CameraGeneration.GEN3 to "Z5IIC"),
+            "Z5IIC" to (CameraGeneration.GEN3 to "Z5IIC"),
+            "Z502" to (CameraGeneration.GEN3 to "Z50II"),
+            "Z50II" to (CameraGeneration.GEN3 to "Z50II"),
+            "ZR" to (CameraGeneration.GEN3 to "ZR"),
+        )
+
+        /** Sensible defaults with per-model generation detection for Nikon Z bodies. */
         fun forModel(model: String): CameraProfile {
-            val m = model.uppercase(Locale.US)
+            val token = compact(model)
+            val known = KNOWN[token]
+            val generation = known?.first ?: CameraGeneration.UNKNOWN
             return CameraProfile(
                 supportsPartialObject = true,
-                supportsLargeThumb = m.contains("Z") || m.contains("D"),
+                supportsLargeThumb = token.contains("Z") || token.contains("D"),
+                generation = generation,
+                displayName = known?.second.orEmpty(),
             )
         }
     }

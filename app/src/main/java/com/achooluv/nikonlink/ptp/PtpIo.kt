@@ -110,11 +110,14 @@ class LeInput(private val input: InputStream) {
 internal object Frame {
 
     fun writePacket(out: OutputStream, type: Int, payload: ByteArray) {
-        val header = ByteArray(Ptp.HEADER_SIZE)
-        Le.putU32(header, 0, Ptp.HEADER_SIZE + payload.size)
-        Le.putU32(header, 4, type)
-        out.write(header)
-        if (payload.isNotEmpty()) out.write(payload)
+        // Write header + payload in one stream write so TCP_NODELAY does not send
+        // the 8-byte PTP/IP header as its own segment; some EXPEED 6 stacks dislike
+        // a split header.
+        val packet = ByteArray(Ptp.HEADER_SIZE + payload.size)
+        Le.putU32(packet, 0, packet.size)
+        Le.putU32(packet, 4, type)
+        if (payload.isNotEmpty()) System.arraycopy(payload, 0, packet, Ptp.HEADER_SIZE, payload.size)
+        out.write(packet)
         out.flush()
     }
 

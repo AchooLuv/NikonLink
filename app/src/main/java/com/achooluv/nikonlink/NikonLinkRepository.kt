@@ -157,6 +157,14 @@ class NikonLinkRepository private constructor(private val app: Application) {
             _pairingNote.value = "先在连接页连上相机，再执行配对"
             return
         }
+        val profile = _profile.value
+        if (profile != null && !profile.supportsPtpPairing) {
+            val model = _identity.value?.model.orEmpty().ifBlank { "当前相机" }
+            _pairing.value = PairingState.Failed
+            _pairingNote.value = "$model（EXPEED 6 机型）没有 PTP 配对指令，不需要配对；直接保持 Wi-Fi 连接即可"
+            Diagnostics.log("配对跳过：$model 不支持 PTP 配对操作")
+            return
+        }
         scope.launch {
             pairingMutex.withLock {
                 _pairing.value = PairingState.Running
@@ -1158,37 +1166,37 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
                 var network: Network? = null
                 if (mode == ConnectMode.AP) {
-                    val targetSsid = ssid?.takeIf { it.isNotBlank() } ?: settings.lastSsid
+                    // EXPEED 6 bodies (Z 6II / Z 7II / Z 30 / Z fc, verified on Z 30
+                    // firmware C 1.20) shut down or wedge their Wi-Fi/PTP service when
+                    // a TCP connection to port 15740 closes before a PTP session runs.
+                    // CameraDiscovery.probe() is exactly that bare connect+close, so
+                    // in AP mode never probe: go straight from the Wi-Fi association
+                    // to the real PTP/IP handshake.
+                    val explicitSsid = ssid?.trim()?.takeIf { it.isNotBlank() }
+                    val savedSsid = settings.lastSsid.trim().takeIf { it.isNotBlank() }
+                    val targetSsid = explicitSsid ?: savedSsid
                     val targetPass = passphrase ?: settings.lastPassphrase
                     val currentSsid = wifi.currentSsid()
-                    val alreadyOnTarget = targetSsid.isNotBlank() &&
+                    val onTargetSsid = targetSsid != null &&
                         currentSsid?.equals(targetSsid, ignoreCase = true) == true
-                    // WifiNetworkSpecifier always asks Android for a system-level
-                    // Wi-Fi approval dialog. If the camera is already reachable on
-                    // the current network there is nothing to approve; reusing it
-                    // also avoids making the camera drop an existing association.
-                    val currentNetwork = wifi.network
-                    // Probe only the saved AP host and the current gateway first;
-                    // CameraDiscovery.find waits for every candidate and would add
-                    // a fixed 1.2 s to even a already-connected AP session.
-                    val currentHosts = candidateHosts(currentNetwork)
-                    val cameraAlreadyReachable = currentHosts.take(2).any {
-                        CameraDiscovery.probe(it, Ptp.PORT, currentNetwork, 600)
-                    }
-
-                    if (alreadyOnTarget || wifi.looksLikeCamera(currentSsid) ||
-                        cameraAlreadyReachable
-                    ) {
-                        network = currentNetwork
-                    } else if (targetSsid.isNotBlank()) {
-                        wifi.release()
-                        _state.value = ConnState.Connecting("正在加入相机 Wi-Fi…")
-                        network = wifi.requestNetwork(targetSsid, targetPass)
-                    } else {
-                        wifi.release()
-                    }
-                    if (cameraAlreadyReachable) {
-                        Diagnostics.log("相机已在当前 Wi-Fi，跳过系统 Wi-Fi 加入")
+                    val onCameraWifi = onTargetSsid || wifi.looksLikeCamera(currentSsid)
+                    val requested = wifi.network
+                    when {
+                        requested != null -> {
+                            network = requested
+                            Diagnostics.log("AP 直连：复用 App 已申请的网络，跳过端口预探测")
+                        }
+                        onCameraWifi || targetSsid == null -> {
+                            // Already associated with the camera hotspot (or nothing
+                            // saved to join): bind to the current Wi-Fi and connect.
+                            network = wifi.currentWifiNetwork()
+                            Diagnostics.log("AP 直连：复用当前 Wi-Fi，跳过端口预探测")
+                        }
+                        else -> {
+                            wifi.release()
+                            _state.value = ConnState.Connecting("正在加入相机 Wi-Fi…")
+                            network = wifi.requestNetwork(targetSsid, targetPass)
+                        }
                     }
                     if (network != null) client.socketFactory = network.socketFactory
                 } else {
@@ -1201,29 +1209,21 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 _state.value = ConnState.Connecting(
                     if (mode == ConnectMode.STA) "正在扫描局域网…" else "正在查找相机…",
                 )
-                val candidates = candidateHosts(network)
                 val manualHost = host?.trim()?.takeIf { it.isNotBlank() }
                 lastManualHost = manualHost.orEmpty()
                 lastAttemptUsedManualHost = manualHost != null
-                suspend fun discoverHost(): String? =
-                    candidates.firstOrNull {
-                        CameraDiscovery.probe(it, Ptp.PORT, network, 1200)
-                    } ?: CameraDiscovery.find(Ptp.PORT, network, candidates)
 
                 val resolved = if (mode == ConnectMode.STA) {
                     manualHost
                         ?: rememberedHost()
                         ?: scanLanForCamera()
                         ?: throw IOException(STA_NOT_FOUND)
-                } else if (manualHost != null) {
-                    if (CameraDiscovery.probe(manualHost, Ptp.PORT, network, 1200)) {
-                        manualHost
-                    } else {
-                        Diagnostics.log("手动 IP $manualHost 不可达，改为自动查找相机地址")
-                        discoverHost() ?: CameraWifi.DEFAULT_CAMERA_HOST
-                    }
                 } else {
-                    discoverHost() ?: CameraWifi.DEFAULT_CAMERA_HOST
+                    // AP hosts answer on a fixed address (192.168.1.1 by default):
+                    // connect once directly instead of probing port 15740 beforehand.
+                    manualHost
+                        ?: settings.hostFor(ConnectMode.AP).takeIf { it.isNotBlank() }
+                        ?: CameraWifi.DEFAULT_CAMERA_HOST
                 }
                 lastAttemptedHost = resolved
 
@@ -1238,10 +1238,14 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
                 _state.value = ConnState.Connecting("正在读取相机信息…")
                 val info = client.deviceInfo()
-                Diagnostics.log("相机 ${info.manufacturer} ${info.model} fw=${info.deviceVersion} 事件通道=${client.eventsAvailable}")
+                val profile = CameraProfile.forModel(info.model)
+                val shownModel = profile.displayName.ifBlank { info.model.ifBlank { "Nikon 相机" } }
+                Diagnostics.log(
+                    "相机 ${info.manufacturer} ${info.model}（$shownModel，${profile.generation}）" +
+                        " fw=${info.deviceVersion} 事件通道=${client.eventsAvailable}",
+                )
                 _queueSupported.value = true
                 _queue.value = emptyList()
-                val profile = CameraProfile.forModel(info.model)
                 val partial = profile.supportsPartialObject && info.supports(Ptp.OP_GET_PARTIAL_OBJECT)
 
                 _profile.value = profile.copy(supportsPartialObject = partial)
@@ -1257,7 +1261,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
                 val storage = readStorage()
                 _identity.value = CameraIdentity(
-                    model = info.model.ifBlank { "Nikon 相机" },
+                    model = shownModel,
                     serial = info.serialNumber,
                     firmware = info.deviceVersion,
                     battery = runCatching { client.batteryLevel() }.getOrNull(),
@@ -1275,11 +1279,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 }
                 settings.setHost(mode, resolved)
 
-                _state.value = ConnState.Connected(info.model.ifBlank { "Nikon 相机" })
+                _state.value = ConnState.Connected(shownModel)
                 // Android 12+ forbids starting a foreground service from the
                 // background (screen-off reconnect). Never let that crash the app.
                 runCatching {
-                    ConnectionService.start(app, "已连接 ${info.model.ifBlank { "Nikon 相机" }} · 可传输")
+                    ConnectionService.start(app, "已连接 $shownModel · 可传输")
                 }.onFailure {
                     Diagnostics.log("前台服务启动被拒：${it.javaClass.simpleName}")
                 }
@@ -1290,11 +1294,15 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 throw cancel
             } catch (e: Exception) {
                 _state.value = ConnState.Error(humanError(e))
-                Diagnostics.log("连接失败：${humanError(e)}")
+                Diagnostics.log(
+                    "连接失败：${humanError(e)}（${e.javaClass.simpleName}: ${e.message}）",
+                )
+                // CloseSession needs the still-associated camera Wi-Fi, so close
+                // the PTP link before releasing the network.
+                runCatching { client.close() }
                 ConnectionService.stop(app)
                 wifi.releaseLock()
                 runCatching { wifi.release() }
-                client.close()
             }
         }
     }
@@ -1491,10 +1499,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     private suspend fun reconnectLoop(cause: Throwable) {
-        // A link can die while its old Network/socket factory is still cached. Manual
-        // reconnect always releases those first; do the same here or every retry can
-        // keep dialing the stale route.
-        wifi.release()
+        // A link can die while its old Network/socket factory is still cached, so
+        // retries must not keep dialing the stale route. In AP mode keep the camera
+        // Wi-Fi association alive (EXPEED 6 bodies may power their hotspot down when
+        // the only client leaves); STA mode releases the app's network request.
+        if (settings.mode.value == ConnectMode.STA) wifi.release()
         client.socketFactory = javax.net.SocketFactory.getDefault()
         for (attempt in 1..30) {
             if (userDisconnected) return
@@ -1508,7 +1517,9 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
                 // The phone may have roamed back to cellular, which would leave the
                 // camera AP unreachable forever. Re-request the network, then probe
-                // before spending 12 s on a doomed TCP connect.
+                // before spending 12 s on a doomed TCP connect — but never probe in
+                // AP mode: EXPEED 6 bodies (Z 6II etc.) abort their Wi-Fi/PTP service
+                // when a bare TCP connection to 15740 is opened and closed.
                 val mode = settings.mode.value
                 val network = if (mode == ConnectMode.AP) ensureCameraNetwork() else null
                 client.socketFactory = network?.socketFactory ?: javax.net.SocketFactory.getDefault()
@@ -1518,9 +1529,10 @@ class NikonLinkRepository private constructor(private val app: Application) {
                         it.isNotBlank() && CameraDiscovery.probe(it, Ptp.PORT, null, 800)
                     } ?: scanLanForCamera() ?: currentHost.ifBlank { CameraWifi.DEFAULT_CAMERA_HOST }
                 } else {
-                    resolveHost(network) ?: currentHost.ifBlank { CameraWifi.DEFAULT_CAMERA_HOST }
+                    currentHost.ifBlank { settings.hostFor(ConnectMode.AP) }
+                        .ifBlank { CameraWifi.DEFAULT_CAMERA_HOST }
                 }
-                if (!CameraDiscovery.probe(host, Ptp.PORT, network, 1500)) {
+                if (mode == ConnectMode.STA && !CameraDiscovery.probe(host, Ptp.PORT, network, 1500)) {
                     Diagnostics.log("重连第 $attempt 次：$host 不可达")
                     continue
                 }
@@ -1529,10 +1541,12 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 currentHost = host
 
                 val info = client.deviceInfo()
+                val profile = CameraProfile.forModel(info.model)
+                val shownModel = profile.displayName.ifBlank { info.model.ifBlank { "Nikon 相机" } }
                 _eventsSupported.value = client.eventsAvailable
-                _state.value = ConnState.Connected(info.model.ifBlank { "Nikon 相机" })
-                ConnectionService.update(app, "已重新连接 ${info.model.ifBlank { "Nikon 相机" }}")
-                Diagnostics.log("重连成功：$host")
+                _state.value = ConnState.Connected(shownModel)
+                ConnectionService.update(app, "已重新连接 $shownModel")
+                Diagnostics.log("重连成功：$host ($shownModel)")
                 startKeepAlive()
                 refreshIdentityStorage()
                 refreshLibrary()
@@ -1551,26 +1565,24 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
     /**
      * Re-joins the saved camera access point when the Wi-Fi association was lost,
-     * so reconnects work even after the phone fell back to mobile data.
+     * so reconnects work even after the phone fell back to mobile data. When the
+     * phone is still associated with the camera hotspot (as a system Wi-Fi network)
+     * this only binds to that network and never issues a new Wi-Fi request.
      */
     private suspend fun ensureCameraNetwork(): Network? {
         wifi.network?.let { return it }
-        val ssid = settings.lastSsid
-        if (ssid.isBlank()) return null
-        if (wifi.looksLikeCamera(wifi.currentSsid())) {
-            return runCatching { wifi.requestNetwork(ssid, settings.lastPassphrase, 25_000) }.getOrNull()
+        val ssid = settings.lastSsid.trim()
+        val currentSsid = wifi.currentSsid()
+        val alreadyOnCamera = wifi.looksLikeCamera(currentSsid) ||
+            (ssid.isNotBlank() && currentSsid?.equals(ssid, ignoreCase = true) == true)
+        if (alreadyOnCamera) {
+            return wifi.currentWifiNetwork()
         }
+        if (ssid.isBlank()) return wifi.currentWifiNetwork()
         Diagnostics.log("重新申请相机 Wi-Fi：$ssid")
         return runCatching { wifi.requestNetwork(ssid, settings.lastPassphrase, 25_000) }
             .onFailure { Diagnostics.log("重新申请 Wi-Fi 失败：${it.message}") }
             .getOrNull()
-    }
-
-    /** Finds the camera again after a rejoin: saved host first, then the usual addresses. */
-    private suspend fun resolveHost(network: Network?): String? {
-        val candidates = candidateHosts(network)
-        candidates.firstOrNull { CameraDiscovery.probe(it, Ptp.PORT, network, 900) }?.let { return it }
-        return CameraDiscovery.find(Ptp.PORT, network, candidates, timeoutMs = 900)
     }
 
     // ---------------------------------------------------------------- library
@@ -2165,22 +2177,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
     }
 
     private fun syncAutoPullBaseline() = setAutoPull(true)
-
-    private fun candidateHosts(network: Network?): List<String> {
-        val out = LinkedHashSet<String>()
-        // AP hosts only: the STA lease belongs to a different network and would just
-        // waste a probe round trip here.
-        settings.hostFor(ConnectMode.AP).takeIf { it.isNotBlank() }?.let(out::add)
-        runCatching {
-            val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
-            val active = network ?: cm?.activeNetwork
-            cm?.getLinkProperties(active)?.routes?.forEach { route ->
-                route.gateway?.hostAddress?.let { out += it }
-            }
-        }
-        out += CameraDiscovery.defaults()
-        return out.toList()
-    }
 
     /** Refreshes free/total space after a batch moved files off the card. */
     private fun refreshIdentityStorage() {

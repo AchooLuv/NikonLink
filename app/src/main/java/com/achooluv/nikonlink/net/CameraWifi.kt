@@ -66,6 +66,42 @@ class CameraWifi(private val context: Context) {
         ssid?.uppercase()?.contains("NIKON") == true
 
     /**
+     * Finds the [Network] for the Wi-Fi the phone is currently associated with, so
+     * PTP/IP sockets can be bound to it. When the camera hotspot has no internet,
+     * Android's default route may be mobile data; binding keeps the session on the
+     * camera's network without asking for a new Wi-Fi connection.
+     */
+    @Suppress("DEPRECATION")
+    fun currentWifiNetwork(): Network? {
+        val cm = connectivity ?: return null
+        val wifi = runCatching { cm.allNetworks }.getOrNull().orEmpty().filter { n ->
+            runCatching {
+                cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }.getOrDefault(false)
+        }
+        if (wifi.isEmpty()) return null
+        val ssid = currentSsid()
+        if (ssid != null) {
+            wifi.firstOrNull { networkSsid(cm, it)?.equals(ssid, ignoreCase = true) == true }
+                ?.let { return it }
+        }
+        val active = runCatching { cm.activeNetwork }.getOrNull()
+        if (active != null) {
+            wifi.firstOrNull { it == active }?.let { return it }
+        }
+        return wifi.singleOrNull()
+    }
+
+    private fun networkSsid(cm: ConnectivityManager, network: Network): String? {
+        val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: return null
+        @Suppress("DEPRECATION")
+        val info = caps.transportInfo as? android.net.wifi.WifiInfo ?: return null
+        @Suppress("DEPRECATION")
+        val raw = info.ssid ?: return null
+        return raw.trim('"', ' ').takeIf { it.isNotBlank() && !it.contains("unknown", ignoreCase = true) }
+    }
+
+    /**
      * Requests the camera AP described by [ssid]/[passphrase]. Suspends until the
      * system reports the network as available, or throws after [timeoutMs].
      */
