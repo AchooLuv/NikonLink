@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -131,6 +132,28 @@ class PtpClientLoopbackTest {
                 fail("expected PtpLinkException")
             } catch (expected: PtpLinkException) {
                 assertTrue(expected.message.orEmpty().isNotEmpty())
+            } finally {
+                client.close()
+                server.close()
+            }
+        }
+    }
+
+    @Test
+    fun `malformed response marks the link dead`() {
+        FakeNikonServer(malformedResponseForOp = Ptp.OP_GET_STORAGE_IDS).use { server ->
+            val client = PtpIpClient("NikonLink-test/0.1.5")
+            var disconnected: Throwable? = null
+            client.onDisconnected = { disconnected = it }
+            client.connect("127.0.0.1", server.port, connectTimeoutMs = 5_000)
+            try {
+                try {
+                    client.storageIds()
+                    fail("expected PtpLinkException")
+                } catch (_: PtpLinkException) {
+                    // expected
+                }
+                assertNotNull("framing failure must notify the owner", disconnected)
             } finally {
                 client.close()
                 server.close()

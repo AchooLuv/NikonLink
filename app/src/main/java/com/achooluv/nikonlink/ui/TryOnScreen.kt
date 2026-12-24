@@ -56,6 +56,7 @@ import com.achooluv.nikonlink.Diagnostics
 import com.achooluv.nikonlink.cloud.CloudCatalog
 import com.achooluv.nikonlink.cloud.CloudRecipe
 import com.achooluv.nikonlink.cloud.RecipeFilter
+import com.achooluv.nikonlink.cloud.cloudErrorMessage
 import kotlinx.coroutines.Dispatchers
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.ensureActive
@@ -106,7 +107,7 @@ fun TryOnScreen(recipe: CloudRecipe, onClose: () -> Unit) {
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (e: Exception) {
-                paramsError = "滤镜参数加载失败，请检查网络后重试"
+                paramsError = cloudErrorMessage(e)
             }
         }
     }

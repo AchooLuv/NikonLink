@@ -376,7 +376,9 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
                 }
             }
         } catch (e: java.io.IOException) {
-            if (e !is PtpException && e !is PtpLinkException) markDead(e)
+            // A framing/link failure means the byte stream is no longer trustworthy;
+            // mark it dead so the next transaction cannot run on desynchronised data.
+            if (e !is PtpException) markDead(e)
             throw e
         }
     }

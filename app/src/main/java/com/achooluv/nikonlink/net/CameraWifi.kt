@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
+import com.achooluv.nikonlink.Diagnostics
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -61,6 +62,26 @@ class CameraWifi(private val context: Context) {
         return ssid.ifBlank { null }
     }
 
+    /**
+     * Currently connected Wi-Fi network, even when it is not the system default
+     * (camera APs have no internet) and even when SSID access is restricted by
+     * having location services off. Null when the phone is not on Wi-Fi.
+     */
+    fun connectedWifiNetwork(): Network? {
+        val cm = connectivity ?: return null
+        val active = cm.activeNetwork
+        if (active != null &&
+            cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        ) {
+            return active
+        }
+        return runCatching {
+            cm.allNetworks.firstOrNull { network ->
+                cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }.getOrNull()
+    }
+
     /** True for the access points Nikon bodies announce ("NIKON_..."). */
     fun looksLikeCamera(ssid: String?): Boolean =
         ssid?.uppercase()?.contains("NIKON") == true
@@ -73,22 +94,43 @@ class CameraWifi(private val context: Context) {
         ssid: String,
         passphrase: String,
         timeoutMs: Long = 60_000,
+    ): Network {
+        val hint = if (passphrase.isBlank()) null else scanWpa3Hint(ssid)
+        val firstWpa3 = hint == true
+        Diagnostics.log(
+            "Wi-Fi 加入尝试：$ssid，扫描判断=${hint?.let { if (it) "WPA3" else "WPA2" } ?: "未知"}，" +
+                "先试 ${if (firstWpa3) "WPA3" else "WPA2"}",
+        )
+        return try {
+            requestNetworkAttempt(ssid, passphrase, timeoutMs, firstWpa3)
+        } catch (e: IOException) {
+            // Scan results may be stale or unavailable (e.g. no location permission).
+            // Retry the other security method once on Android 10+.
+            if (passphrase.isBlank() || Build.VERSION.SDK_INT < Wpa3Policy.MIN_SDK) throw e
+            Diagnostics.log("Wi-Fi 加入失败：${e.message}；改用 ${if (firstWpa3) "WPA2" else "WPA3"} 重试")
+            requestNetworkAttempt(ssid, passphrase, timeoutMs, !firstWpa3)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun scanWpa3Hint(ssid: String): Boolean? {
+        val wifi = context.getSystemService(WifiManager::class.java) ?: return null
+        val results = runCatching { wifi.scanResults }.getOrNull() ?: return null
+        val capabilities = results.filter { it.SSID == ssid }.map { it.capabilities }
+        return Wpa3Policy.preference(Build.VERSION.SDK_INT, capabilities.ifEmpty { null })
+    }
+
+    private suspend fun requestNetworkAttempt(
+        ssid: String,
+        passphrase: String,
+        timeoutMs: Long,
+        useWpa3: Boolean,
     ): Network = suspendCancellableCoroutine { cont ->
         val cm = connectivity ?: throw IOException("系统网络服务不可用")
 
         val specifierBuilder = WifiNetworkSpecifier.Builder().setSsid(ssid)
         if (passphrase.isNotBlank()) {
-            // Nikon bodies can expose a WPA3-SAE hotspot. Passing that password
-            // through setWpa2Passphrase makes Android report the network as
-            // unavailable; pick the correct security method from scan results.
-            @Suppress("DEPRECATION")
-            val useWpa3 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                runCatching {
-                    context.getSystemService(WifiManager::class.java)
-                        ?.scanResults
-                        ?.any { it.SSID == ssid && it.capabilities.contains("SAE", true) } == true
-                }.getOrDefault(false)
-            if (useWpa3) {
+            if (useWpa3 && Build.VERSION.SDK_INT >= Wpa3Policy.MIN_SDK) {
                 @Suppress("DEPRECATION")
                 specifierBuilder.setWpa3Passphrase(passphrase)
             } else {

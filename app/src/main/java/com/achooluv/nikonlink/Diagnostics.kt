@@ -32,8 +32,8 @@ object Diagnostics {
     }
 
     fun log(message: String) {
-        val line = "${stamp.format(Date())} $message"
         synchronized(lock) {
+            val line = "${stamp.format(Date())} $message"
             if (lines.size >= MAX_LINES) lines.removeFirst()
             lines.addLast(line)
             runCatching {

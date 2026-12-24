@@ -961,7 +961,7 @@ private fun RulerPicker(
     val centered = position.roundToInt().coerceIn(0, options.lastIndex)
     val density = androidx.compose.ui.platform.LocalDensity.current
     // Few options need wider spacing so every label stays readable.
-    val stepDp = if (options.size <= 8) 56.dp else 22.dp
+    val stepDp = if (options.size <= 12) 56.dp else 22.dp
     val stepPx = with(density) { stepDp.toPx() }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -123,23 +124,25 @@ object CloudCatalog {
             setRequestProperty("Origin", "https://imagingcloud.nikon.com.cn")
             setRequestProperty("User-Agent", USER_AGENT)
         }
-        conn.outputStream.use { it.write(body.toByteArray()) }
-        val text = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-        val root = JSONObject(text)
-        val array = root.optJSONArray("recipe") ?: return@withContext emptyList()
-        (0 until array.length()).mapNotNull { i ->
-            val o = array.optJSONObject(i) ?: return@mapNotNull null
-            val name = o.optString("name")
-            CloudRecipe(
-                id = o.optString("id"),
-                name = name,
-                cameraName = o.optString("picture_controll_name"),
-                author = name.substringAfterLast(" by ", "").ifBlank { "Nikon" },
-                date = o.optString("public_date").take(10),
-                coverUrl = o.optJSONObject("img")?.optString("url").orEmpty(),
-                params = emptyMap(),
-            )
+        try {
+            conn.outputStream.use { it.write(body.toByteArray()) }
+            val root = parseCloudJson(readCloudText(conn))
+            val array = root.optJSONArray("recipe") ?: return@withContext emptyList()
+            (0 until array.length()).mapNotNull { i ->
+                val o = array.optJSONObject(i) ?: return@mapNotNull null
+                val name = o.optString("name")
+                CloudRecipe(
+                    id = o.optString("id"),
+                    name = name,
+                    cameraName = o.optString("picture_controll_name"),
+                    author = name.substringAfterLast(" by ", "").ifBlank { "Nikon" },
+                    date = o.optString("public_date").take(10),
+                    coverUrl = o.optJSONObject("img")?.optString("url").orEmpty(),
+                    params = emptyMap(),
+                )
+            }
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -168,10 +171,33 @@ object CloudCatalog {
             setRequestProperty("Origin", "https://imagingcloud.nikon.com.cn")
             setRequestProperty("User-Agent", USER_AGENT)
         }
+        try {
+            val pc = parseCloudJson(readCloudText(conn)).optJSONObject("pictureControl")
+                ?: return@withContext emptyMap()
+            buildMap { pc.keys().forEach { k -> put(k, pc.optString(k)) } }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Reads a JSON response; maintenance HTML and HTTP errors become short, user-facing failures. */
+    private fun readCloudText(conn: HttpURLConnection): String {
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            throw CloudServiceException(
+                if (code >= 500) CLOUD_UNAVAILABLE_MESSAGE else CLOUD_BAD_RESPONSE_MESSAGE,
+            )
+        }
         val text = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-        val pc = JSONObject(text).optJSONObject("pictureControl") ?: return@withContext emptyMap()
-        buildMap { pc.keys().forEach { k -> put(k, pc.optString(k)) } }
+        val trimmed = text.trim().removePrefix("\uFEFF").trimStart()
+        if (!trimmed.startsWith("{")) throw CloudServiceException(CLOUD_UNAVAILABLE_MESSAGE)
+        return trimmed
+    }
+
+    private fun parseCloudJson(text: String): JSONObject = try {
+        JSONObject(text)
+    } catch (_: JSONException) {
+        throw CloudServiceException(CLOUD_BAD_RESPONSE_MESSAGE)
     }
 
     private fun decodeSmall(bytes: ByteArray): Bitmap? =
@@ -190,10 +216,13 @@ object CloudCatalog {
                 readTimeout = 20_000
                 setRequestProperty("User-Agent", USER_AGENT)
             }
-            val bytes = conn.inputStream.use { it.readBytes() }
-            conn.disconnect()
-            file.writeBytes(bytes)
-            decodeSmall(bytes)
+            try {
+                val bytes = conn.inputStream.use { it.readBytes() }
+                file.writeBytes(bytes)
+                decodeSmall(bytes)
+            } finally {
+                conn.disconnect()
+            }
         }.getOrNull()
     }
 }

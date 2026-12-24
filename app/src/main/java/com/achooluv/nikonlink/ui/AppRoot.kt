@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +60,6 @@ fun AppRoot(repo: NikonLinkRepository) {
     var filterImage by remember { mutableStateOf<android.net.Uri?>(null) }
     var lastFilterImage by remember { mutableStateOf<android.net.Uri?>(null) }
     var lastTryOn by remember { mutableStateOf<com.achooluv.nikonlink.cloud.CloudRecipe?>(null) }
-    LaunchedEffect(filterImage) { if (filterImage != null) lastFilterImage = filterImage }
     LaunchedEffect(tryOnRecipe) { if (tryOnRecipe != null) lastTryOn = tryOnRecipe }
     val favoritesOnly by repo.settings.favoritesOnly.collectAsStateWithLifecycle()
 
@@ -129,7 +129,10 @@ fun AppRoot(repo: NikonLinkRepository) {
                             onTutorial = { showTutorial = true },
                             onRemote = { showRemote = true },
                         )
-                        1 -> BrowseScreen(repo, onFilterImage = { filterImage = it })
+                        1 -> BrowseScreen(repo, onFilterImage = {
+                            lastFilterImage = it
+                            filterImage = it
+                        })
                         2 -> CloudScreen(onTry = { tryOnRecipe = it })
                         else -> SettingsScreen(repo)
                     }
@@ -157,8 +160,10 @@ fun AppRoot(repo: NikonLinkRepository) {
             exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { height -> height / 14 },
         ) {
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
-                lastFilterImage?.let { uri ->
-                    FilterPreviewScreen(uri, favoritesOnly, onClose = { filterImage = null })
+                (filterImage ?: lastFilterImage)?.let { uri ->
+                    key(uri) {
+                        FilterPreviewScreen(uri, favoritesOnly, onClose = { filterImage = null })
+                    }
                 }
             }
         }

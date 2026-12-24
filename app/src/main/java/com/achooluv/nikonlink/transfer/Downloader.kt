@@ -87,7 +87,21 @@ class Downloader(
             onProgress(Progress(active = false, message = "没有需要下载的文件", doneCount = 0))
             return@withContext Result(emptyList(), null)
         }
+        try {
+            downloadQueue(client, queue, chunkSize, supportsPartial, onProgress)
+        } finally {
+            // Persist records even when the coroutine is cancelled after a file landed.
+            settings.flushImports()
+        }
+    }
 
+    private suspend fun downloadQueue(
+        client: PtpIpClient,
+        queue: List<CameraFile>,
+        chunkSize: Int,
+        supportsPartial: Boolean,
+        onProgress: (Progress) -> Unit,
+    ): Result {
         var totalBytes = 0L
         var totalSize = 0L
         var speed = 0L
@@ -264,9 +278,6 @@ class Downloader(
             }
         }
 
-        // Import records are buffered while files are written; persist once here.
-        settings.flushImports()
-
         onProgress(
             Progress(
                 active = false,
@@ -281,7 +292,7 @@ class Downloader(
                 },
             ),
         )
-        Result(failedFiles, lastUri)
+        return Result(failedFiles, lastUri)
     }
 
     private fun describe(e: Exception): String = when (e) {

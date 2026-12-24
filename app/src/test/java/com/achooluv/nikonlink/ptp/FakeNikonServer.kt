@@ -21,6 +21,7 @@ class FakeNikonServer(
     private val objects: Map<Int, FakeObject> = emptyMap(),
     private val acceptEventChannel: Boolean = true,
     private val rejectInit: Boolean = false,
+    private val malformedResponseForOp: Int? = null,
 ) : Closeable {
 
     data class FakeObject(
@@ -84,6 +85,14 @@ class FakeNikonServer(
         val opcode = Le.u16(payload, 4)
         val txn = Le.u32(payload, 6)
         synchronized(operationsSeen) { operationsSeen += opcode }
+
+        if (opcode == malformedResponseForOp) {
+            // An impossible packet length: exercises the framing-failure path.
+            out.write(le32(0))
+            out.write(le32(Ptp.PKT_OPERATION_RESPONSE))
+            out.flush()
+            return
+        }
 
         when (opcode) {
             Ptp.OP_OPEN_SESSION, Ptp.OP_CLOSE_SESSION -> respond(out, txn)

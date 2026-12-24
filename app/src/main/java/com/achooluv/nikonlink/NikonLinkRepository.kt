@@ -65,6 +65,41 @@ internal fun reconnectDelaySeconds(attempt: Int): Int {
     return schedule[(attempt - 1).coerceIn(0, schedule.lastIndex)]
 }
 
+/**
+ * Folds one finished batch into the "last transfer" failure list. Files that
+ * actually landed are removed even if an earlier attempt had marked them failed.
+ */
+internal fun mergeDownloadFailures(
+    previous: List<CameraFile>,
+    batch: List<CameraFile>,
+    failed: List<CameraFile>,
+): List<CameraFile> {
+    val failedKeys = failed.map { it.handle to it.size }.toSet()
+    val succeededKeys = batch.map { it.handle to it.size }.toSet() - failedKeys
+    return (previous.filterNot { (it.handle to it.size) in succeededKeys } + failed)
+        .distinctBy { it.handle to it.size }
+}
+
+/**
+ * Nikon 0x500E ExposureProgramMode values on Z bodies. Note that P is 2 (not 5),
+ * and AUTO is the vendor value 0x8010 (32784); Z50II also exposes Auto without
+ * flash and U1-U3.
+ */
+internal val NIKON_MODE_VALUES = listOf(1, 2, 3, 4, 32784, 32792, 32848, 32849, 32850)
+
+internal fun nikonModeLabel(raw: Int): String = when (raw) {
+    1 -> "M"
+    2 -> "P"
+    3 -> "A"
+    4 -> "S"
+    32784 -> "AUTO"
+    32792 -> "AUTO无闪"
+    32848 -> "U1"
+    32849 -> "U2"
+    32850 -> "U3"
+    else -> "模式 $raw"
+}
+
 private const val PAGE_SIZE = 24
 
 /**
@@ -456,14 +491,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
         val shutterRaw = scalar(0x500D, 4)
         val focalBytes = runCatching { client.readProp(0x5008) }.getOrNull()
 
-        val mode = when (modeRaw) {
-            1 -> "M"
-            2 -> "AUTO"
-            3 -> "A"
-            4 -> "S"
-            5 -> "P"
-            else -> "—"
-        }
+        val mode = modeRaw?.let { nikonModeLabel(it) } ?: "—"
         val aperture = apertureRaw?.takeIf { it > 0 }?.let { "f/%.1f".format(it / 100.0) } ?: "—"
         val iso = isoRaw?.takeIf { it > 0 }?.toString() ?: "—"
         // 0x500D counts 0.1 ms units on these bodies (80 -> 8 ms -> 1/125).
@@ -671,10 +699,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
             -1666, -1333, -1000, -666, -333, 0, 333, 666, 1000, 1333, 1666, 2000, 2333, 2666,
             3000, 3333, 3666, 4000, 4333, 4666, 5000)
             .map { raw -> ParamOption(raw, if (raw > 0) "+%.1f".format(raw / 1000.0) else "%.1f".format(raw / 1000.0)) }
-        "mode" -> listOf(
-            ParamOption(1, "M"), ParamOption(3, "A"), ParamOption(4, "S"),
-            ParamOption(5, "P"), ParamOption(2, "AUTO"),
-        )
+        "mode" -> NIKON_MODE_VALUES.map { ParamOption(it, nikonModeLabel(it)) }
         else -> emptyList()
     }
 
@@ -694,9 +719,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
             val ev = raw / 1000.0
             if (ev > 0) "+%.1f".format(ev) else "%.1f".format(ev)
         }
-        "mode" -> when (raw) {
-            1 -> "M"; 2 -> "AUTO"; 3 -> "A"; 4 -> "S"; 5 -> "P"; else -> raw.toString()
-        }
+        "mode" -> nikonModeLabel(raw)
         "wb" -> when (raw) {
             0, 2 -> "自动"; 3 -> "一键"; 4 -> "晴天"; 5 -> "荧光"; 6 -> "白炽"; 7 -> "闪光"
             32784 -> "阴天"; 32785 -> "阴影"; 32786 -> "色温"; 32787 -> "预设"
@@ -770,7 +793,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
             if (key == "shutter") writable = false
             // Only keep the modes a Z body actually exposes.
             if (key == "mode") {
-                options.removeAll { it.raw !in setOf(1, 2, 3, 4, 5) }
+                options.removeAll { it.raw !in NIKON_MODE_VALUES }
             }
             if (key == "drive") {
                 // Vendor-only codes (0x8000+) are not meaningful as choices.
@@ -1157,6 +1180,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 client.socketFactory = javax.net.SocketFactory.getDefault()
 
                 var network: Network? = null
+                var apReachableHost: String? = null
                 if (mode == ConnectMode.AP) {
                     val targetSsid = ssid?.takeIf { it.isNotBlank() } ?: settings.lastSsid
                     val targetPass = passphrase ?: settings.lastPassphrase
@@ -1168,24 +1192,43 @@ class NikonLinkRepository private constructor(private val app: Application) {
                     // the current network there is nothing to approve; reusing it
                     // also avoids making the camera drop an existing association.
                     val currentNetwork = wifi.network
+                    // A manually joined camera hotspot is not in [wifi.network] (that
+                    // is only set by requestNetwork), and on phones with location off
+                    // currentSsid() may even be redacted. Ask ConnectivityManager for
+                    // the connected Wi-Fi network so probes bind to the camera AP
+                    // instead of silently falling back to cellular.
+                    val connectedWifi = wifi.connectedWifiNetwork()
+                    val probeNetwork = currentNetwork ?: connectedWifi
                     // Probe only the saved AP host and the current gateway first;
                     // CameraDiscovery.find waits for every candidate and would add
                     // a fixed 1.2 s to even a already-connected AP session.
-                    val currentHosts = candidateHosts(currentNetwork)
-                    val cameraAlreadyReachable = currentHosts.take(2).any {
-                        CameraDiscovery.probe(it, Ptp.PORT, currentNetwork, 600)
+                    val currentHosts = candidateHosts(probeNetwork)
+                    val reachableHost = currentHosts.take(2).firstOrNull {
+                        CameraDiscovery.probe(it, Ptp.PORT, probeNetwork, 600)
                     }
+                    val cameraAlreadyReachable = reachableHost != null
+                    if (reachableHost != null) apReachableHost = reachableHost
+                    Diagnostics.log(
+                        "AP 检查：SSID=${currentSsid ?: "未知"}，已连接Wi-Fi=${connectedWifi != null}，" +
+                            "wifi.network=${currentNetwork != null}，主机=${currentHosts.take(2)}，" +
+                            "相机可达=${reachableHost ?: "否"}",
+                    )
 
                     if (alreadyOnTarget || wifi.looksLikeCamera(currentSsid) ||
                         cameraAlreadyReachable
                     ) {
-                        network = currentNetwork
+                        network = probeNetwork
                     } else if (targetSsid.isNotBlank()) {
                         wifi.release()
                         _state.value = ConnState.Connecting("正在加入相机 Wi-Fi…")
+                        Diagnostics.log("AP 请求加入 Wi-Fi：$targetSsid")
                         network = wifi.requestNetwork(targetSsid, targetPass)
                     } else {
                         wifi.release()
+                        // Even if the probe was inconclusive, stay on whatever
+                        // Wi-Fi is connected instead of letting discovery leak to
+                        // the cellular default route.
+                        network = probeNetwork
                     }
                     if (cameraAlreadyReachable) {
                         Diagnostics.log("相机已在当前 Wi-Fi，跳过系统 Wi-Fi 加入")
@@ -1222,6 +1265,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
                         Diagnostics.log("手动 IP $manualHost 不可达，改为自动查找相机地址")
                         discoverHost() ?: CameraWifi.DEFAULT_CAMERA_HOST
                     }
+                } else if (apReachableHost != null) {
+                    // Already verified this TCP endpoint during the AP reachability
+                    // check; do not probe-and-close it a second time before the
+                    // PTP/IP handshake.
+                    apReachableHost!!
                 } else {
                     discoverHost() ?: CameraWifi.DEFAULT_CAMERA_HOST
                 }
@@ -1289,6 +1337,10 @@ class NikonLinkRepository private constructor(private val app: Application) {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (e: Exception) {
+                Diagnostics.log(
+                    "连接失败详情：${e.javaClass.simpleName}: ${e.message}；" +
+                        "cause=${e.cause?.javaClass?.simpleName}: ${e.cause?.message}",
+                )
                 _state.value = ConnState.Error(humanError(e))
                 Diagnostics.log("连接失败：${humanError(e)}")
                 ConnectionService.stop(app)
@@ -1304,16 +1356,20 @@ class NikonLinkRepository private constructor(private val app: Application) {
         disconnect()
         scope.launch {
             delay(250)
-            settings.clearAll()
-            runCatching {
-                val base = app.getExternalFilesDir(null) ?: app.filesDir
-                java.io.File(base, "incoming").deleteRecursively()
+            // A cancelled download may still be unwinding a blocking PTP read;
+            // wait for the transfer mutex before wiping its .part files.
+            downloadMutex.withLock {
+                settings.clearAll()
+                runCatching {
+                    val base = app.getExternalFilesDir(null) ?: app.filesDir
+                    java.io.File(base, "incoming").deleteRecursively()
+                }
+                _failedFiles.value = emptyList()
+                _lastUri.value = null
+                _progress.value = Downloader.Progress()
+                _queue.value = emptyList()
+                Diagnostics.log("已重置本地连接与下载记录")
             }
-            _failedFiles.value = emptyList()
-            _lastUri.value = null
-            _progress.value = Downloader.Progress()
-            _queue.value = emptyList()
-            Diagnostics.log("已重置本地连接与下载记录")
         }
     }
 
@@ -1361,6 +1417,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
     fun disconnect() {
         userDisconnected = true
+        stopDownloadQueue(announce = false)
         // Stop library work before CloseSession: an in-flight ObjectInfo /
         // thumbnail transaction holds the PTP transaction lock, so closing the
         // session behind it can leave the camera's session open.
@@ -1851,6 +1908,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private val pendingFiles = ArrayDeque<CameraFile>()
     private val pendingLock = Any()
     private var queueWorker: Job? = null
+    @Volatile
+    private var queueGeneration = 0L
 
     /** Set immediately by the cancel button so late progress callbacks cannot
      *  resurrect the download banner while the current blocking PTP read drains. */
@@ -1868,58 +1927,81 @@ class NikonLinkRepository private constructor(private val app: Application) {
     fun download(files: List<CameraFile>) {
         if (files.isEmpty()) return
         transferCancelled = false
+        _failedFiles.value = emptyList()
         val expanded = if (settings.pairJpeg.value) expandRawJpegPairs(files) else files
         synchronized(pendingLock) {
             for (file in expanded) {
                 if (pendingFiles.none { it.handle == file.handle }) pendingFiles.addLast(file)
             }
+            _transferHandles.value = _transferHandles.value + expanded.map { it.handle }
         }
-        _transferHandles.value = _transferHandles.value + expanded.map { it.handle }
         startQueueWorker()
     }
 
     private fun startQueueWorker() {
-        if (queueWorker?.isActive == true) return
-        queueWorker = scope.launch {
-            downloadMutex.withLock {
-                val chunk = settings.chunkSize.value
-                val partial = _profile.value?.supportsPartialObject ?: true
-                while (true) {
-                    val batch = synchronized(pendingLock) {
-                        val list = pendingFiles.toList()
-                        pendingFiles.clear()
-                        list
-                    }
-                    if (batch.isEmpty()) break
-                    val handleByName = batch.associate { it.name to it.handle }
-                    var lastDone = 0
-                    val result = runCatching {
-                        downloader.download(client, batch, chunk, partial) { p ->
-                            if (!transferCancelled) _progress.value = p
-                            // Update "downloaded" badges as each file lands, not at batch end.
-                            if (p.doneCount > lastDone) {
-                                lastDone = p.doneCount
-                                handleByName[p.fileName]?.let { done ->
-                                    _transferHandles.value = _transferHandles.value - done
+        synchronized(pendingLock) {
+            if (queueWorker?.isActive == true) return
+            val generation = ++queueGeneration
+            queueWorker = scope.launch {
+                val self = currentCoroutineContext()[Job]
+                downloadMutex.withLock {
+                    val chunk = settings.chunkSize.value
+                    val partial = _profile.value?.supportsPartialObject ?: true
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val batch = synchronized(pendingLock) {
+                            if (generation != queueGeneration) {
+                                null
+                            } else {
+                                val list = pendingFiles.toList()
+                                pendingFiles.clear()
+                                if (list.isEmpty()) {
+                                    if (queueWorker === self) queueWorker = null
+                                    null
+                                } else {
+                                    list
                                 }
-                                _importsVersion.value++
                             }
                         }
-                    }.getOrNull()
-                    // Anything left (failed or cancelled) stops showing the indicator.
-                    _transferHandles.value = _transferHandles.value - batch.map { it.handle }.toSet()
-                    if (result != null) {
-                        if (result.failed.isNotEmpty()) {
-                            _failedFiles.value = _failedFiles.value + result.failed
+                        if (batch == null) break
+                        val handleByName = batch.associate { it.name to it.handle }
+                        var lastDone = 0
+                        val result = try {
+                            downloader.download(client, batch, chunk, partial) { p ->
+                                if (generation == queueGeneration && !transferCancelled) {
+                                    _progress.value = p
+                                    // Update "downloaded" badges as each file lands, not at batch end.
+                                    if (p.doneCount > lastDone) {
+                                        lastDone = p.doneCount
+                                        handleByName[p.fileName]?.let { done ->
+                                            _transferHandles.value = _transferHandles.value - done
+                                        }
+                                        _importsVersion.value++
+                                    }
+                                }
+                            }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            null
                         }
-                        result.lastUri?.let { _lastUri.value = it }
-                    } else {
-                        _failedFiles.value = _failedFiles.value + batch
+                        currentCoroutineContext().ensureActive()
+                        if (generation != queueGeneration) break
+                        // Anything left (failed or cancelled) stops showing the indicator.
+                        _transferHandles.value = _transferHandles.value - batch.map { it.handle }.toSet()
+                        if (result != null) {
+                            _failedFiles.value = mergeDownloadFailures(_failedFiles.value, batch, result.failed)
+                            result.lastUri?.let { _lastUri.value = it }
+                        } else {
+                            _failedFiles.value = mergeDownloadFailures(_failedFiles.value, batch, batch)
+                        }
+                        _importsVersion.value++
+                        refreshIdentityStorage()
                     }
-                    _importsVersion.value++
-                    refreshIdentityStorage()
+                    if (generation == queueGeneration) {
+                        _progress.value = _progress.value.copy(active = false, message = "传输队列已完成")
+                    }
                 }
-                _progress.value = _progress.value.copy(active = false, message = "传输队列已完成")
             }
         }
     }
@@ -2086,18 +2168,27 @@ class NikonLinkRepository private constructor(private val app: Application) {
         _progress.value = _progress.value.copy(message = null, doneCount = 0, failedCount = 0)
     }
 
-    fun cancelDownloads() {
+    fun cancelDownloads() = stopDownloadQueue(announce = true)
+
+    /** Stops the current queue and invalidates its worker so a new run cannot race it. */
+    private fun stopDownloadQueue(announce: Boolean) {
         transferCancelled = true
+        var canceledJob: Job? = null
         _transferHandles.value = emptySet()
         synchronized(pendingLock) {
+            queueGeneration++
             pendingFiles.clear()
+            canceledJob = queueWorker
+            queueWorker = null
         }
-        val job = queueWorker
+        val job = canceledJob
         if (job != null && job.isActive) {
             job.cancel()
-            _progress.value = _progress.value.copy(active = false, message = "已取消，已下载部分保留为断点")
-        } else {
-            _progress.value = _progress.value.copy(message = "没有正在进行的传输")
+            if (announce) {
+                _progress.value = _progress.value.copy(active = false, message = "已取消，已下载部分保留为断点")
+            }
+        } else if (announce) {
+            _progress.value = _progress.value.copy(active = false, message = "没有正在进行的传输")
         }
     }
 
@@ -2142,14 +2233,13 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
     /**
      * Arms auto-pull at the current top of the card. Objects already on the card
-     * are marked as seen; only shots taken afterwards are pulled automatically.
+     * fall below the baseline and are ignored; only shots taken afterwards are
+     * pulled automatically. Never mark them as downloaded/imported.
      */
     fun setAutoPull(enabled: Boolean) {
         if (enabled) {
             val max = allHandles.maxOrNull() ?: -1
             if (max >= 0) settings.autoPullBaseline = max
-            for (file in _files.value) settings.markImported(file.handle, file.size)
-            _importsVersion.value++
         }
         settings.setAutoPull(enabled)
     }
@@ -2175,11 +2265,13 @@ class NikonLinkRepository private constructor(private val app: Application) {
             val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
             val active = network ?: cm?.activeNetwork
             cm?.getLinkProperties(active)?.routes?.forEach { route ->
-                route.gateway?.hostAddress?.let { out += it }
+                route.gateway?.hostAddress
+                    ?.takeIf { it != "0.0.0.0" && it != "::" && !it.startsWith("fe80", ignoreCase = true) }
+                    ?.let { out += it }
             }
         }
         out += CameraDiscovery.defaults()
-        return out.toList()
+        return out.filter { it.isNotBlank() && it != "0.0.0.0" && it != "::" }
     }
 
     /** Refreshes free/total space after a batch moved files off the card. */

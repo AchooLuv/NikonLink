@@ -48,12 +48,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.achooluv.nikonlink.cloud.CloudCache
 import com.achooluv.nikonlink.cloud.CloudCatalog
 import com.achooluv.nikonlink.cloud.CloudRecipe
+import com.achooluv.nikonlink.cloud.cloudErrorMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -71,6 +73,7 @@ internal object CloudUiCache {
         CloudCatalog.saveFavoriteOrder(context, updated)
     }
 }
+
 
 @Composable
 fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
@@ -106,7 +109,7 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (e: Exception) {
-                error = e.message ?: "更新失败"
+                error = cloudErrorMessage(e)
             } finally {
                 loading = false
             }
@@ -199,20 +202,47 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
             }
         }
 
-        error?.let { Text(it, color = Ember, fontSize = 12.sp, modifier = Modifier.padding(20.dp)) }
+        // With no cached list there is nothing to scan below the error, so show it
+        // as the centred empty state instead of a red line under the filters.
+        val centeredError = error.takeIf { recipes.isEmpty() }
+        if (centeredError == null) {
+            // Cached recipes stay visible; keep the refresh failure as a centred notice.
+            error?.let {
+                Text(
+                    it,
+                    color = Ember,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                )
+            }
+        }
 
         if (visible.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    when {
-                        loading -> ""
-                        recipes.isEmpty() -> "点右上角刷新，获取滤镜目录"
-                        sort == CloudSort.FAVORITE && favorites.isEmpty() -> "还没有收藏，点右侧 ♡ 添加"
-                        sort == CloudSort.FAVORITE -> "没有匹配的收藏"
-                        else -> "没有匹配的滤镜"
-                    },
-                    color = PaperDim, fontSize = 13.sp,
-                )
+            Box(
+                Modifier.fillMaxSize().padding(horizontal = 28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (centeredError != null) {
+                    Text(
+                        centeredError,
+                        color = Ember,
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                } else {
+                    Text(
+                        when {
+                            loading -> ""
+                            recipes.isEmpty() -> "点右上角刷新，获取滤镜目录"
+                            sort == CloudSort.FAVORITE && favorites.isEmpty() -> "还没有收藏，点右侧 ♡ 添加"
+                            sort == CloudSort.FAVORITE -> "没有匹配的收藏"
+                            else -> "没有匹配的滤镜"
+                        },
+                        color = PaperDim, fontSize = 13.sp,
+                    )
+                }
             }
         } else {
             val state = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -300,4 +330,3 @@ private fun CloudRow(
         }
     }
 }
-
