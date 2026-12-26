@@ -113,8 +113,12 @@ internal object Frame {
         val header = ByteArray(Ptp.HEADER_SIZE)
         Le.putU32(header, 0, Ptp.HEADER_SIZE + payload.size)
         Le.putU32(header, 4, type)
-        out.write(header)
-        if (payload.isNotEmpty()) out.write(payload)
+        // Write header + payload in one stream write so TCP_NODELAY doesn't split
+        // the PTP/IP header onto a separate segment (some EXPEED 6 stacks dislike this).
+        val packet = ByteArray(header.size + payload.size)
+        System.arraycopy(header, 0, packet, 0, header.size)
+        if (payload.isNotEmpty()) System.arraycopy(payload, 0, packet, header.size, payload.size)
+        out.write(packet)
         out.flush()
     }
 
