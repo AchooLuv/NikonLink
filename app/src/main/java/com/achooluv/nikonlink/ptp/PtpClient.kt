@@ -85,15 +85,16 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
             event.connect(InetSocketAddress(host, port), connectTimeoutMs)
             settleAfterConnect()
             runCatching { event.soTimeout = 8_000 }
-            val eventReady = runCatching { initEvent(event, ack.connectionNumber) }
-                .onFailure { runCatching { event.close() } }
-                .isSuccess
-            if (eventReady) runCatching { event.soTimeout = 0 }
+            // Keep the event socket open even when Init_Event_Request fails or times
+            // out: closing a TCP socket to port 15740 mid-setup makes EXPEED 6 bodies
+            // (e.g. Z30) abort the whole Wi-Fi session. close() closes it later.
+            val eventReady = runCatching { initEvent(event, ack.connectionNumber) }.isSuccess
+            runCatching { event.soTimeout = 0 }
 
             cmdSocket = command
             cmdOut = command.getOutputStream()
             cmdInput = LeInput(command.getInputStream())
-            evtSocket = if (eventReady) event else null
+            evtSocket = event
             eventsAvailable = eventReady
             closed = false
             txnId = 0
@@ -189,11 +190,12 @@ class PtpIpClient(private val friendlyName: String) : Closeable {
                 }
             }
         } catch (_: Throwable) {
-            // fall through to disconnect handling
+            // fall through to event-channel-only handling
         } finally {
-            if (!closed) {
-                markDead(PtpLinkException("Camera connection lost"))
-            }
+            // Event channel failure only disables pushed events; the command/data
+            // channel must stay alive (EXPEED 6 aborts the whole session otherwise).
+            // Ignore an old thread that exits after a new connection replaced it.
+            if (!closed && evtSocket === socket) eventsAvailable = false
         }
     }
 

@@ -116,6 +116,7 @@ fun FilterPreviewScreen(
     val favorites by CloudUiCache.favorites
     val paramsCache = remember { mutableStateMapOf<String, Map<String, String>>() }
     val thumbCache = remember { mutableStateMapOf<String, Bitmap>() }
+    val thumbFailures = remember { mutableStateMapOf<String, Boolean>() }
     // A new filter tap cancels its predecessor, but a CPU-bound render already
     // inside apply() cannot be interrupted; serialise them so rapid taps do not
     // pile up full-resolution bitmaps.
@@ -215,7 +216,10 @@ fun FilterPreviewScreen(
         val page = pagerState.currentPage
         val start = page * GROUP_SIZE
         val end = minOf(filters.size, start + GROUP_SIZE)
-        val missing = (start until end).filter { i -> !thumbCache.containsKey(filters[i].id) }
+        val missing = (start until end).filter { i ->
+            val id = filters[i].id
+            !thumbCache.containsKey(id) && thumbFailures[id] != true
+        }
         // Fetch one page's parameters together; doing eight detail requests in
         // sequence made the second row of thumbnails look permanently blank.
         val paramsByIndex = coroutineScope {
@@ -235,7 +239,11 @@ fun FilterPreviewScreen(
         for (i in missing) {
             val recipe = filters[i]
             val params = paramsByIndex[i].orEmpty()
-            if (params.isEmpty()) continue
+            if (params.isEmpty()) {
+                thumbFailures[recipe.id] = true
+                continue
+            }
+            thumbFailures.remove(recipe.id)
             val bitmap = withContext(Dispatchers.Default) { RecipeFilter.apply(thumb, params) }
             thumbCache[recipe.id] = bitmap
         }
@@ -340,6 +348,7 @@ fun FilterPreviewScreen(
                 filters = filters,
                 selectedIndex = index,
                 thumbCache = thumbCache,
+                thumbFailures = thumbFailures,
                 pagerState = pagerState,
                 pageCount = pageCount,
                 onSelect = { selected -> index = selected },
@@ -421,6 +430,7 @@ private fun FilterGroupPager(
     filters: List<CloudRecipe>,
     selectedIndex: Int,
     thumbCache: Map<String, Bitmap>,
+    thumbFailures: Map<String, Boolean>,
     pagerState: androidx.compose.foundation.pager.PagerState,
     pageCount: Int,
     onSelect: (Int) -> Unit,
@@ -461,6 +471,7 @@ private fun FilterGroupPager(
                             FilterTile(
                                 recipe = recipe,
                                 bitmap = thumbCache[recipe.id],
+                                unavailable = thumbFailures[recipe.id] == true,
                                 selected = i == selectedIndex,
                                 onClick = { onSelect(i) },
                                 modifier = Modifier.weight(1f),
@@ -480,6 +491,7 @@ private fun FilterGroupPager(
 private fun FilterTile(
     recipe: CloudRecipe,
     bitmap: Bitmap?,
+    unavailable: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -499,6 +511,13 @@ private fun FilterTile(
                 contentDescription = recipe.displayName,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+            )
+        } else if (unavailable) {
+            Text(
+                "未缓存",
+                color = PaperDim,
+                fontSize = 7.sp,
+                modifier = Modifier.align(Alignment.Center),
             )
         } else {
             CircularProgressIndicator(
@@ -540,7 +559,9 @@ private fun ParameterStrip(params: Map<String, String>?, error: String?, modifie
             if (error != null) Text(error, color = Ember, fontSize = 9.sp)
         }
         if (params == null) {
-            Text("参数加载中…", color = PaperDim, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+            if (error == null) {
+                Text("参数加载中…", color = PaperDim, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+            }
         } else {
             val shown = PARAM_LABELS.mapNotNull { (key, label) ->
                 params[key]?.let { raw ->

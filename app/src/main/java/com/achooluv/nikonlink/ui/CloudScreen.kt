@@ -1,6 +1,9 @@
 package com.achooluv.nikonlink.ui
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -81,6 +84,8 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
     val scope = rememberCoroutineScope()
     var recipes by remember { mutableStateOf(CloudCache.recipes ?: emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    var prefetching by remember { mutableStateOf(false) }
+    var prefetchProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(CloudSort.DATE) }
@@ -93,19 +98,40 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
         CloudUiCache.toggleFavorite(context, id)
     }
 
-    LaunchedEffect(Unit) {
-        if (recipes.isEmpty()) {
-            CloudCatalog.loadCached(context)?.let { recipes = it }
+    fun prefetchMissing() {
+        if (prefetching) return
+        val missing = recipes.count { it.params.isEmpty() }
+        if (missing == 0) return
+        prefetching = true
+        prefetchProgress = 0 to missing
+        scope.launch {
+            try {
+                recipes = CloudCatalog.prefetchParams(context) { done, total ->
+                    scope.launch { prefetchProgress = done to total }
+                }
+                val remaining = recipes.count { it.params.isEmpty() }
+                if (remaining > 0) {
+                    error = "还有 $remaining 个滤镜参数未缓存成功，请稍后刷新重试。"
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                error = "滤镜参数缓存失败，请稍后刷新重试。"
+            } finally {
+                prefetching = false
+                prefetchProgress = null
+            }
         }
     }
 
     fun refresh() {
-        if (loading) return
+        if (loading || prefetching) return
         loading = true
         error = null
         scope.launch {
             try {
                 recipes = CloudCatalog.refresh(context)
+                prefetchMissing()
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (e: Exception) {
@@ -113,6 +139,17 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
             } finally {
                 loading = false
             }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (recipes.isEmpty()) {
+            CloudCatalog.loadCached(context)?.let { recipes = it }
+        }
+        if (recipes.isNotEmpty() && recipes.any { it.params.isEmpty() } &&
+            hasValidatedInternet(context)
+        ) {
+            prefetchMissing()
         }
     }
 
@@ -134,6 +171,8 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
         }
     }
 
+    val missingParams = recipes.count { it.params.isEmpty() }
+    val busy = loading || prefetching
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp),
@@ -143,13 +182,23 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
                 Text("云创", color = Paper, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    if (loading) "正在获取滤镜目录…" else "${recipes.size} 个官方滤镜 · 直接套用滤镜，实时预览和下载",
+                    when {
+                        loading -> "正在获取滤镜目录…"
+                        prefetching -> prefetchProgress?.let {
+                            "正在缓存滤镜参数 ${it.first}/${it.second}…"
+                        } ?: "正在缓存滤镜参数…"
+                        recipes.isNotEmpty() && missingParams == 0 ->
+                            "${recipes.size} 个官方滤镜 · 参数已缓存，离线可用"
+                        missingParams > 0 ->
+                            "${recipes.size} 个官方滤镜 · 部分参数未缓存，联网后刷新"
+                        else -> "${recipes.size} 个官方滤镜 · 直接套用滤镜，实时预览和下载"
+                    },
                     color = NikonLinkTheme.colors.dim,
                     fontSize = 12.sp,
                 )
             }
-            IconButton(onClick = { refresh() }, enabled = !loading) {
-                if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = NikonYellow)
+            IconButton(onClick = { refresh() }, enabled = !busy) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = NikonYellow)
                 else Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = Paper)
             }
         }
@@ -278,6 +327,15 @@ fun CloudScreen(onTry: (CloudRecipe) -> Unit) {
         }
     }
 
+}
+
+/** True when the current default network is validated for internet access. */
+private fun hasValidatedInternet(context: Context): Boolean {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 }
 
 @Composable

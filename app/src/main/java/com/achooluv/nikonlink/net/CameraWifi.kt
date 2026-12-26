@@ -53,13 +53,28 @@ class CameraWifi(private val context: Context) {
 
     /** SSID the phone is currently associated with, or null. */
     fun currentSsid(): String? {
-        val wifi = context.getSystemService(WifiManager::class.java) ?: return null
+        val wifi = context.getSystemService(WifiManager::class.java)
         @Suppress("DEPRECATION")
-        val info = wifi.connectionInfo ?: return null
+        val managerSsid = wifi?.connectionInfo?.ssid
+        usableSsid(managerSsid)?.let { return it }
+
+        // Some ROMs redact WifiManager.connectionInfo while the connected network's
+        // transport info still carries the SSID. Try that before giving up, so a
+        // visible SSID can still be compared with the saved / manual one.
+        val cm = connectivity ?: return null
+        val network = connectedWifiNetwork() ?: return null
+        val info = runCatching {
+            cm.getNetworkCapabilities(network)?.transportInfo as? android.net.wifi.WifiInfo
+        }.getOrNull() ?: return null
         @Suppress("DEPRECATION")
-        val raw = info.ssid ?: return null
-        val ssid = raw.trim('"', ' ')
-        return ssid.ifBlank { null }
+        return usableSsid(info.ssid)
+    }
+
+    private fun usableSsid(raw: String?): String? {
+        val ssid = raw?.trim('"', ' ')?.trim().orEmpty()
+        return ssid.takeIf {
+            it.isNotBlank() && !it.contains("unknown", ignoreCase = true) && !it.startsWith("<")
+        }
     }
 
     /**

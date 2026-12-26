@@ -100,6 +100,40 @@ internal fun nikonModeLabel(raw: Int): String = when (raw) {
     else -> "模式 $raw"
 }
 
+/**
+ * Target host for AP mode. Only AP-scoped values are allowed here: a host remembered
+ * from STA is the camera's LAN lease and is unreachable on the camera's own hotspot.
+ */
+internal fun apCameraHost(manualHost: String?, rememberedApHost: String?): String {
+    val manual = manualHost?.trim().orEmpty()
+    if (manual.isNotBlank()) return manual
+    val remembered = rememberedApHost?.trim().orEmpty()
+    return remembered.ifBlank { CameraWifi.DEFAULT_CAMERA_HOST }
+}
+
+/**
+ * Whether AP mode may reuse the already-connected Wi-Fi instead of asking Android
+ * to join a network. With location off [currentSsid] can be null (or "<unknown ssid>");
+ * an existing Wi-Fi is then preferred over a blind WifiNetworkSpecifier request, which
+ * can interrupt the camera hotspot association the user just joined in system settings.
+ */
+internal fun shouldReuseApWifi(
+    explicitSsid: String?,
+    savedSsid: String,
+    currentSsid: String?,
+    connectedWifi: Boolean,
+    looksLikeCamera: Boolean,
+): Boolean {
+    val target = explicitSsid?.trim()?.takeIf { it.isNotBlank() }
+        ?: savedSsid.trim().takeIf { it.isNotBlank() }
+        ?: return true
+    val current = currentSsid?.trim()?.takeIf {
+        it.isNotBlank() && !it.contains("unknown", ignoreCase = true) && !it.startsWith("<")
+    }
+    if (current != null) return current.equals(target, ignoreCase = true) || looksLikeCamera
+    return connectedWifi
+}
+
 private const val PAGE_SIZE = 24
 
 /**
@@ -1122,7 +1156,16 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private var reconnectJob: Job? = null
     private var keepAliveJob: Job? = null
     private var userDisconnected = false
-    private var currentHost: String = ""
+    // Hosts are kept per mode: a camera STA lease and the camera's AP address are
+    // different networks. Sharing one variable meant STA→AP switches dialled the
+    // old LAN address on the hotspot and failed with EHOSTUNREACH.
+    private val rememberedHosts = java.util.concurrent.ConcurrentHashMap<ConnectMode, String>()
+
+    private fun currentHost(mode: ConnectMode): String = rememberedHosts[mode].orEmpty()
+
+    private fun rememberHost(mode: ConnectMode, host: String) {
+        rememberedHosts[mode] = host
+    }
 
     /** Last host this connection attempt tried, for actionable error messages. */
     private var lastAttemptedHost: String = ""
@@ -1180,58 +1223,50 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 client.socketFactory = javax.net.SocketFactory.getDefault()
 
                 var network: Network? = null
-                var apReachableHost: String? = null
                 if (mode == ConnectMode.AP) {
-                    val targetSsid = ssid?.takeIf { it.isNotBlank() } ?: settings.lastSsid
+                    val explicitSsid = ssid?.takeIf { it.isNotBlank() }
+                    val targetSsid = explicitSsid ?: settings.lastSsid
                     val targetPass = passphrase ?: settings.lastPassphrase
                     val currentSsid = wifi.currentSsid()
-                    val alreadyOnTarget = targetSsid.isNotBlank() &&
-                        currentSsid?.equals(targetSsid, ignoreCase = true) == true
                     // WifiNetworkSpecifier always asks Android for a system-level
-                    // Wi-Fi approval dialog. If the camera is already reachable on
-                    // the current network there is nothing to approve; reusing it
-                    // also avoids making the camera drop an existing association.
-                    val currentNetwork = wifi.network
+                    // Wi-Fi approval dialog. Reuse the network the user is already
+                    // on whenever the SSID matches, is a NIKON name, or is redacted
+                    // while any Wi-Fi is connected: requesting the same hotspot again
+                    // interrupts the association (and EXPEED 6 bodies may drop it).
                     // A manually joined camera hotspot is not in [wifi.network] (that
                     // is only set by requestNetwork), and on phones with location off
                     // currentSsid() may even be redacted. Ask ConnectivityManager for
-                    // the connected Wi-Fi network so probes bind to the camera AP
+                    // the connected Wi-Fi network so sockets bind to the camera AP
                     // instead of silently falling back to cellular.
+                    val currentNetwork = wifi.network
                     val connectedWifi = wifi.connectedWifiNetwork()
                     val probeNetwork = currentNetwork ?: connectedWifi
-                    // Probe only the saved AP host and the current gateway first;
-                    // CameraDiscovery.find waits for every candidate and would add
-                    // a fixed 1.2 s to even a already-connected AP session.
-                    val currentHosts = candidateHosts(probeNetwork)
-                    val reachableHost = currentHosts.take(2).firstOrNull {
-                        CameraDiscovery.probe(it, Ptp.PORT, probeNetwork, 600)
-                    }
-                    val cameraAlreadyReachable = reachableHost != null
-                    if (reachableHost != null) apReachableHost = reachableHost
+                    val reuseCurrent = shouldReuseApWifi(
+                        explicitSsid = explicitSsid,
+                        savedSsid = settings.lastSsid,
+                        currentSsid = currentSsid,
+                        connectedWifi = connectedWifi != null,
+                        looksLikeCamera = wifi.looksLikeCamera(currentSsid),
+                    )
                     Diagnostics.log(
-                        "AP 检查：SSID=${currentSsid ?: "未知"}，已连接Wi-Fi=${connectedWifi != null}，" +
-                            "wifi.network=${currentNetwork != null}，主机=${currentHosts.take(2)}，" +
-                            "相机可达=${reachableHost ?: "否"}",
+                        "AP 检查：SSID=${currentSsid ?: "未知"}，目标=${targetSsid.ifBlank { "未指定" }}，" +
+                            "已连接Wi-Fi=${connectedWifi != null}，wifi.network=${currentNetwork != null}，" +
+                            "复用当前Wi-Fi=$reuseCurrent（不预探测端口）",
                     )
 
-                    if (alreadyOnTarget || wifi.looksLikeCamera(currentSsid) ||
-                        cameraAlreadyReachable
-                    ) {
+                    if (reuseCurrent) {
+                        // EXPEED 6 (Z30/Z6II) closes its hotspot when a bare TCP probe
+                        // to 15740 is connected and closed before a PTP session; AP
+                        // mode therefore goes straight to the real PTP/IP handshake.
                         network = probeNetwork
+                        Diagnostics.log("AP 复用当前 Wi-Fi，跳过端口预探测")
                     } else if (targetSsid.isNotBlank()) {
                         wifi.release()
                         _state.value = ConnState.Connecting("正在加入相机 Wi-Fi…")
                         Diagnostics.log("AP 请求加入 Wi-Fi：$targetSsid")
                         network = wifi.requestNetwork(targetSsid, targetPass)
                     } else {
-                        wifi.release()
-                        // Even if the probe was inconclusive, stay on whatever
-                        // Wi-Fi is connected instead of letting discovery leak to
-                        // the cellular default route.
                         network = probeNetwork
-                    }
-                    if (cameraAlreadyReachable) {
-                        Diagnostics.log("相机已在当前 Wi-Fi，跳过系统 Wi-Fi 加入")
                     }
                     if (network != null) client.socketFactory = network.socketFactory
                 } else {
@@ -1244,34 +1279,19 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 _state.value = ConnState.Connecting(
                     if (mode == ConnectMode.STA) "正在扫描局域网…" else "正在查找相机…",
                 )
-                val candidates = candidateHosts(network)
                 val manualHost = host?.trim()?.takeIf { it.isNotBlank() }
                 lastManualHost = manualHost.orEmpty()
                 lastAttemptUsedManualHost = manualHost != null
-                suspend fun discoverHost(): String? =
-                    candidates.firstOrNull {
-                        CameraDiscovery.probe(it, Ptp.PORT, network, 1200)
-                    } ?: CameraDiscovery.find(Ptp.PORT, network, candidates)
 
                 val resolved = if (mode == ConnectMode.STA) {
                     manualHost
                         ?: rememberedHost()
                         ?: scanLanForCamera()
                         ?: throw IOException(STA_NOT_FOUND)
-                } else if (manualHost != null) {
-                    if (CameraDiscovery.probe(manualHost, Ptp.PORT, network, 1200)) {
-                        manualHost
-                    } else {
-                        Diagnostics.log("手动 IP $manualHost 不可达，改为自动查找相机地址")
-                        discoverHost() ?: CameraWifi.DEFAULT_CAMERA_HOST
-                    }
-                } else if (apReachableHost != null) {
-                    // Already verified this TCP endpoint during the AP reachability
-                    // check; do not probe-and-close it a second time before the
-                    // PTP/IP handshake.
-                    apReachableHost!!
                 } else {
-                    discoverHost() ?: CameraWifi.DEFAULT_CAMERA_HOST
+                    // Never probe 15740 in AP mode; connect once with the real PTP/IP
+                    // handshake. Only AP-scoped hosts are considered here.
+                    apCameraHost(manualHost, settings.hostFor(ConnectMode.AP).ifBlank { currentHost(ConnectMode.AP) })
                 }
                 lastAttemptedHost = resolved
 
@@ -1293,7 +1313,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 val partial = profile.supportsPartialObject && info.supports(Ptp.OP_GET_PARTIAL_OBJECT)
 
                 _profile.value = profile.copy(supportsPartialObject = partial)
-                currentHost = resolved
+                rememberHost(mode, resolved)
                 thumbLargeUnsupported = !profile.supportsLargeThumb
                 loadedPages = 0
                 allHandles = emptyList()
@@ -1564,8 +1584,8 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 client.close()
 
                 // The phone may have roamed back to cellular, which would leave the
-                // camera AP unreachable forever. Re-request the network, then probe
-                // before spending 12 s on a doomed TCP connect.
+                // camera AP unreachable forever. Re-request the network only when
+                // needed; AP reconnect never bare-probes 15740 either.
                 val mode = settings.mode.value
                 val network = if (mode == ConnectMode.AP) ensureCameraNetwork() else null
                 client.socketFactory = network?.socketFactory ?: javax.net.SocketFactory.getDefault()
@@ -1573,17 +1593,17 @@ class NikonLinkRepository private constructor(private val app: Application) {
                 val host = if (mode == ConnectMode.STA) {
                     settings.hostFor(ConnectMode.STA).takeIf {
                         it.isNotBlank() && CameraDiscovery.probe(it, Ptp.PORT, null, 800)
-                    } ?: scanLanForCamera() ?: currentHost.ifBlank { CameraWifi.DEFAULT_CAMERA_HOST }
+                    } ?: scanLanForCamera() ?: currentHost(ConnectMode.STA).ifBlank { CameraWifi.DEFAULT_CAMERA_HOST }
                 } else {
-                    resolveHost(network) ?: currentHost.ifBlank { CameraWifi.DEFAULT_CAMERA_HOST }
+                    apCameraHost(null, settings.hostFor(ConnectMode.AP).ifBlank { currentHost(ConnectMode.AP) })
                 }
-                if (!CameraDiscovery.probe(host, Ptp.PORT, network, 1500)) {
+                if (mode == ConnectMode.STA && !CameraDiscovery.probe(host, Ptp.PORT, network, 1500)) {
                     Diagnostics.log("重连第 $attempt 次：$host 不可达")
                     continue
                 }
                 client.connect(host)
                 wifi.acquireLock()
-                currentHost = host
+                rememberHost(mode, host)
 
                 val info = client.deviceInfo()
                 _eventsSupported.value = client.eventsAvailable
@@ -1613,21 +1633,23 @@ class NikonLinkRepository private constructor(private val app: Application) {
     private suspend fun ensureCameraNetwork(): Network? {
         wifi.network?.let { return it }
         val ssid = settings.lastSsid
-        if (ssid.isBlank()) return null
-        if (wifi.looksLikeCamera(wifi.currentSsid())) {
-            return runCatching { wifi.requestNetwork(ssid, settings.lastPassphrase, 25_000) }.getOrNull()
+        val currentSsid = wifi.currentSsid()
+        val connectedWifi = wifi.connectedWifiNetwork()
+        if (connectedWifi != null && shouldReuseApWifi(
+                explicitSsid = null,
+                savedSsid = ssid,
+                currentSsid = currentSsid,
+                connectedWifi = true,
+                looksLikeCamera = wifi.looksLikeCamera(currentSsid),
+            )
+        ) {
+            return connectedWifi
         }
+        if (ssid.isBlank()) return null
         Diagnostics.log("重新申请相机 Wi-Fi：$ssid")
         return runCatching { wifi.requestNetwork(ssid, settings.lastPassphrase, 25_000) }
             .onFailure { Diagnostics.log("重新申请 Wi-Fi 失败：${it.message}") }
             .getOrNull()
-    }
-
-    /** Finds the camera again after a rejoin: saved host first, then the usual addresses. */
-    private suspend fun resolveHost(network: Network?): String? {
-        val candidates = candidateHosts(network)
-        candidates.firstOrNull { CameraDiscovery.probe(it, Ptp.PORT, network, 900) }?.let { return it }
-        return CameraDiscovery.find(Ptp.PORT, network, candidates, timeoutMs = 900)
     }
 
     // ---------------------------------------------------------------- library
@@ -2256,24 +2278,6 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
     private fun syncAutoPullBaseline() = setAutoPull(true)
 
-    private fun candidateHosts(network: Network?): List<String> {
-        val out = LinkedHashSet<String>()
-        // AP hosts only: the STA lease belongs to a different network and would just
-        // waste a probe round trip here.
-        settings.hostFor(ConnectMode.AP).takeIf { it.isNotBlank() }?.let(out::add)
-        runCatching {
-            val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
-            val active = network ?: cm?.activeNetwork
-            cm?.getLinkProperties(active)?.routes?.forEach { route ->
-                route.gateway?.hostAddress
-                    ?.takeIf { it != "0.0.0.0" && it != "::" && !it.startsWith("fe80", ignoreCase = true) }
-                    ?.let { out += it }
-            }
-        }
-        out += CameraDiscovery.defaults()
-        return out.filter { it.isNotBlank() && it != "0.0.0.0" && it != "::" }
-    }
-
     /** Refreshes free/total space after a batch moved files off the card. */
     private fun refreshIdentityStorage() {
         runCatching {
@@ -2315,7 +2319,7 @@ class NikonLinkRepository private constructor(private val app: Application) {
 
     private fun timeoutHint(): String {
         val host = lastAttemptedHost.ifBlank {
-            currentHost.ifBlank { CameraWifi.DEFAULT_CAMERA_HOST }
+            currentHost(settings.mode.value).ifBlank { CameraWifi.DEFAULT_CAMERA_HOST }
         }
         val manual = lastAttemptUsedManualHost
         val manualHost = lastManualHost.ifBlank { host }
@@ -2328,11 +2332,11 @@ class NikonLinkRepository private constructor(private val app: Application) {
             }
         } else {
             if (manual) {
-                "连接超时：手动填写的相机 IP $manualHost 无法连接。可以清空 IP 让 App 自动查找，" +
-                    "或填写相机屏幕上显示的实际 IP。"
+                "连接超时：手动填写的相机 IP $manualHost 无法连接。请确认 IP 正确、手机已连上相机热点；" +
+                    "AP 模式不会自动扫描其他地址。"
             } else {
-                "连接超时：没找到相机。确认手机 Wi-Fi 已连上相机热点；" +
-                    "也可在「手动 SSID」中填写相机网络名，IP 留空自动查找。"
+                "连接超时：没找到相机。请确认已在系统 Wi-Fi 中手动连上相机热点；" +
+                    "相机不在 192.168.1.1 时，请在「手动 SSID」里填写相机 IP。"
             }
         }
     }

@@ -2,7 +2,13 @@ package com.achooluv.nikonlink.cloud
 
 import android.content.Context
 import android.graphics.Bitmap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
@@ -25,6 +31,16 @@ data class CloudRecipe(
         get() = name.substringBeforeLast(" by ", name).trim().ifBlank { name.trim() }
 }
 
+/** Fills recipes with newly fetched parameters without discarding other cached state. */
+internal fun recipesWithFetchedParams(
+    recipes: List<CloudRecipe>,
+    fetched: Map<String, Map<String, String>>,
+): List<CloudRecipe> = recipes.map { recipe ->
+    if (recipe.params.isNotEmpty()) return@map recipe
+    val params = fetched[recipe.id]
+    if (params != null && params.isNotEmpty()) recipe.copy(params = params) else recipe
+}
+
 /** In-memory catalogue so switching tabs never re-downloads. */
 object CloudCache {
     var recipes: List<CloudRecipe>? = null
@@ -37,6 +53,8 @@ object CloudCatalog {
     private const val BOOK_ID = "01HXDNNTHY1AZ6RVMMXSXY3BTK"
     private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) NikonLink"
     private const val CACHE_FILE = "cloud_catalog.json"
+    private const val PARAM_FETCH_BATCH = 16
+    private const val PARAM_FETCH_CONCURRENCY = 8
 
     private fun cacheFile(context: Context) = File(context.filesDir, CACHE_FILE)
 
@@ -86,17 +104,16 @@ object CloudCatalog {
         CloudCache.recipes = recipes
     }
 
-    /** Refresh only the catalogue list; parameters are fetched on demand. */
-    suspend fun refresh(context: Context, onProgress: (Int, Int) -> Unit = { _, _ -> }): List<CloudRecipe> =
+    /** Refresh the catalogue list; missing parameters are prefetched separately. */
+    suspend fun refresh(context: Context): List<CloudRecipe> =
         withContext(Dispatchers.IO) {
             val list = fetchList()
             if (list.isEmpty()) {
                 // Never overwrite a good cache with an empty response.
                 return@withContext CloudCache.recipes ?: loadCached(context) ?: emptyList()
             }
-            onProgress(list.size, list.size)
             // Keep previously resolved parameters for recipes that did not change.
-            val previous = CloudCache.recipes?.associateBy { it.id } ?: emptyMap()
+            val previous = (CloudCache.recipes ?: loadCached(context)).orEmpty().associateBy { it.id }
             val merged = list.map { r -> r.copy(params = previous[r.id]?.params ?: emptyMap()) }
             saveCache(context, merged)
             merged
@@ -106,6 +123,53 @@ object CloudCatalog {
         val updated = CloudCache.recipes?.map { if (it.id == recipe.id) it.copy(params = params) else it } ?: return@withContext
         saveCache(context, updated)
     }
+
+    /**
+     * Fetches parameters for cached recipes that have none yet. Parameters are
+     * normally only pulled on demand, so without this an AP-mode session (camera
+     * hotspot, no internet) would have to wait for a doomed network request for
+     * every filter. Work is done in small batches and saved after each batch, so
+     * leaving the cloud page part-way through still keeps completed filters.
+     */
+    suspend fun prefetchParams(
+        context: Context,
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+    ): List<CloudRecipe> = withContext(Dispatchers.IO) {
+        var current = CloudCache.recipes ?: loadCached(context) ?: return@withContext emptyList()
+        val targets = current.filter { it.params.isEmpty() }
+        if (targets.isEmpty()) return@withContext current
+        onProgress(0, targets.size)
+        var done = 0
+        for (batch in targets.chunked(PARAM_FETCH_BATCH)) {
+            val fetched = fetchParamsBatch(batch)
+            if (fetched.isNotEmpty()) {
+                current = recipesWithFetchedParams(current, fetched)
+                saveCache(context, current)
+            }
+            done += batch.size
+            onProgress(done, targets.size)
+        }
+        current
+    }
+
+    private suspend fun fetchParamsBatch(batch: List<CloudRecipe>): Map<String, Map<String, String>> =
+        coroutineScope {
+            val gate = Semaphore(PARAM_FETCH_CONCURRENCY)
+            batch.map { recipe ->
+                async {
+                    gate.withPermit {
+                        val params = try {
+                            fetchParams(recipe.id)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            emptyMap()
+                        }
+                        recipe.id to params
+                    }
+                }
+            }.awaitAll().filter { it.second.isNotEmpty() }.toMap()
+        }
 
     private suspend fun fetchList(): List<CloudRecipe> = withContext(Dispatchers.IO) {
         val body = JSONObject()

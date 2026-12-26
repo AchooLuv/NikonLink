@@ -65,6 +65,16 @@ Nikon wireless tethering · Nikon Z photo transfer · Nikon camera to Android ·
 
 ---
 
+## 致谢
+
+感谢以下社区贡献者的排查、修复思路与实机验证：
+
+- [@2742792433a-crypto](https://github.com/2742792433a-crypto)：Z30（EXPEED 6）AP 连接问题排查与修复思路（[#4](https://github.com/AchooLuv/NikonLink/pull/4)）
+- [@Ahihaya](https://github.com/Ahihaya)：Z6II 连接/重连问题定位与多轮实机验证（[#6](https://github.com/AchooLuv/NikonLink/pull/6)）
+- 以及所有提交 Issue、参与测试和反馈的用户
+
+---
+
 ## 友情链接
 
 - [LINUX DO](https://linux.do/)

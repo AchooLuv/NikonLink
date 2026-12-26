@@ -5,6 +5,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -132,6 +133,35 @@ class PtpClientLoopbackTest {
                 fail("expected PtpLinkException")
             } catch (expected: PtpLinkException) {
                 assertTrue(expected.message.orEmpty().isNotEmpty())
+            } finally {
+                client.close()
+                server.close()
+            }
+        }
+    }
+
+    @Test
+    fun `event channel drop does not kill the command session`() {
+        FakeNikonServer(
+            objects = mapOf(1 to FakeNikonServer.FakeObject("A.JPG", Ptp.FORMAT_JPEG, body(1000), body(10))),
+            closeEventAfterHandshake = true,
+        ).use { server ->
+            val client = PtpIpClient("NikonLink-test/0.1.5")
+            var disconnected: Throwable? = null
+            client.onDisconnected = { disconnected = it }
+            client.connect("127.0.0.1", server.port, connectTimeoutMs = 5_000)
+            try {
+                val deadline = System.currentTimeMillis() + 2_000
+                while (client.eventsAvailable && System.currentTimeMillis() < deadline) Thread.sleep(20)
+                assertFalse("event channel should be marked unavailable", client.eventsAvailable)
+                assertNull("event drop must not report the whole link dead", disconnected)
+
+                // Command/transaction channel must keep working after the event socket died.
+                assertArrayEquals(intArrayOf(1), client.objectHandles(0x00010001))
+                val sink = ByteArrayOutputStream()
+                val written = client.downloadRange(1, 0, 500) { input, count -> input.copyTo(sink, count) }
+                assertEquals(500L, written)
+                assertEquals(500, sink.size())
             } finally {
                 client.close()
                 server.close()

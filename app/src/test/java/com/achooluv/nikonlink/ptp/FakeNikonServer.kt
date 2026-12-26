@@ -22,6 +22,8 @@ class FakeNikonServer(
     private val acceptEventChannel: Boolean = true,
     private val rejectInit: Boolean = false,
     private val malformedResponseForOp: Int? = null,
+    /** Handshake the event channel, then drop it (camera-side event link loss). */
+    private val closeEventAfterHandshake: Boolean = false,
 ) : Closeable {
 
     data class FakeObject(
@@ -63,6 +65,7 @@ class FakeNikonServer(
                 val evtOut = DataOutputStream(BufferedOutputStream(event.getOutputStream()))
                 readPacket(evtIn) // Init_Event_Request
                 writePacket(evtOut, Ptp.PKT_INIT_EVENT_ACK, le32(7))
+                if (closeEventAfterHandshake) runCatching { event.close() }
             } else {
                 // Accept and drop immediately: the client must fall back to a
                 // download-only session instead of failing outright.
